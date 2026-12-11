@@ -13,6 +13,13 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.6.0 — 2026-12-10
+
+- Fan speed per card in the header (and tray tooltip), with "Not Reported"
+  on cards that don't expose it. The icon fans now spin at the real
+  reported fan speed, falling back to GPU utilization when it isn't
+  available.
+
 ## 0.5.0 — 2026-12-10
 
 - Fields nvidia-smi doesn't report ([N/A]) render as "Not Reported" in the

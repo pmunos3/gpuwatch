@@ -106,7 +106,9 @@ ApplicationWindow {
                                 spacing: 12
 
                                 CardIcon {
-                                    utilization: modelData.utilGpuPct
+                                    // Spin at the real fan speed when the card reports it; fall
+                                    // back to GPU utilization when it doesn't.
+                                    utilization: modelData.fanPct >= 0 ? modelData.fanPct : modelData.utilGpuPct
                                     Layout.preferredWidth: 64
                                     Layout.preferredHeight: 42
                                 }
@@ -131,7 +133,10 @@ ApplicationWindow {
                                     }
                                 }
                                 Label {
-                                    text: win.fmt(modelData.temperature) + "°C  ·  " + win.fmt(modelData.power)
+                                    readonly property string fanPart: modelData.fan && modelData.fan.length > 0
+                                        ? "  ·  " + qsTr("Fan %1").arg(win.fmt(modelData.fan)) : ""
+                                    text: win.fmt(modelData.temperature) + "°C  ·  "
+                                          + win.fmt(modelData.power) + fanPart
                                     color: theme.accent
                                     font.pixelSize: 14
                                 }

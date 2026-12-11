@@ -19,9 +19,10 @@ SystemTrayIcon {
         if (g.length === 0)
             return qsTr("GPU Watch")
         return g.map(function (row) {
+            const fanPart = row.fan && row.fan.length > 0 ? " · " + qsTr("Fan %1").arg(fmt(row.fan)) : ""
             return "#" + row.index + " " + row.name
                 + " · " + fmt(row.utilGpu) + " · " + fmt(row.memoryUsed) + "/" + fmt(row.memoryTotal)
-                + " · " + fmt(row.temperature) + "°C · " + fmt(row.power)
+                + " · " + fmt(row.temperature) + "°C · " + fmt(row.power) + fanPart
                 + "\n   " + fmt(row.uuid) + "  S/N " + fmt(row.serial)
         }).join("\n")
     }
