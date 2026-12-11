@@ -8,16 +8,21 @@ SystemTrayIcon {
     visible: true
     icon.source: "qrc:/gpuwatch.svg"
 
+    // Shared with Main.qml's fmt(): [N/A] and empty values become a translated
+    // "Not Reported" instead of leaking the raw sentinel into the tooltip.
+    function fmt(v) {
+        return (!v || v === "[N/A]" || v === "N/A") ? qsTr("Not Reported") : v
+    }
+
     tooltip: {
         const g = backend.gpus
         if (g.length === 0)
             return qsTr("GPU Watch")
         return g.map(function (row) {
-            const sn = (row.serial && row.serial !== "[N/A]") ? "  S/N " + row.serial : ""
             return "#" + row.index + " " + row.name
-                + " · " + row.utilGpu + " · " + row.memoryUsed + "/" + row.memoryTotal
-                + " · " + row.temperature + "°C"
-                + "\n   " + row.uuid + sn
+                + " · " + fmt(row.utilGpu) + " · " + fmt(row.memoryUsed) + "/" + fmt(row.memoryTotal)
+                + " · " + fmt(row.temperature) + "°C · " + fmt(row.power)
+                + "\n   " + fmt(row.uuid) + "  S/N " + fmt(row.serial)
         }).join("\n")
     }
 

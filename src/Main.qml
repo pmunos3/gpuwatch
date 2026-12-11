@@ -21,6 +21,13 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color subtleFg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.70)
 
+    // nvidia-smi returns [N/A] for fields a card doesn't expose (power on
+    // the T400, serial on consumer cards). Render those as a translated
+    // "Not Reported" everywhere instead of propagating the raw sentinel.
+    function fmt(value) {
+        return (!value || value === "[N/A]" || value === "N/A") ? qsTr("Not Reported") : value
+    }
+
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
     Shortcut { sequence: "Space"; onActivated: backend.primaryAction() }
@@ -114,11 +121,8 @@ ApplicationWindow {
                                         elide: Text.ElideRight
                                     }
                                     Label {
-                                        // UUID is always there; serial only on cards that ship it
-                                        // (data-center parts, mostly), so skip the [N/A] clutter.
-                                        readonly property string serial: modelData.serial && modelData.serial !== "[N/A]"
-                                            ? "  ·  " + qsTr("S/N: %1").arg(modelData.serial) : ""
-                                        text: modelData.uuid + serial
+                                        text: win.fmt(modelData.uuid) + "  ·  "
+                                              + qsTr("S/N: %1").arg(win.fmt(modelData.serial))
                                         font.pixelSize: 11
                                         font.family: "monospace"
                                         color: win.subtleFg
@@ -127,7 +131,7 @@ ApplicationWindow {
                                     }
                                 }
                                 Label {
-                                    text: modelData.temperature + "°C  ·  " + modelData.power
+                                    text: win.fmt(modelData.temperature) + "°C  ·  " + win.fmt(modelData.power)
                                     color: theme.accent
                                     font.pixelSize: 14
                                 }
@@ -171,7 +175,7 @@ ApplicationWindow {
                                 Label {
                                     Layout.preferredWidth: 180
                                     horizontalAlignment: Text.AlignRight
-                                    text: modelData.memoryUsed + " / " + modelData.memoryTotal
+                                    text: win.fmt(modelData.memoryUsed) + " / " + win.fmt(modelData.memoryTotal)
                                 }
                             }
 
@@ -179,17 +183,17 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 spacing: 18
                                 Label {
-                                    text: qsTr("Free: %1").arg(modelData.memoryFree)
+                                    text: qsTr("Free: %1").arg(win.fmt(modelData.memoryFree))
                                     font.pixelSize: 12
                                     color: win.subtleFg
                                 }
                                 Label {
-                                    text: qsTr("Reserved: %1").arg(modelData.memoryReserved)
+                                    text: qsTr("Reserved: %1").arg(win.fmt(modelData.memoryReserved))
                                     font.pixelSize: 12
                                     color: win.subtleFg
                                 }
                                 Label {
-                                    text: qsTr("Mem bus: %1").arg(modelData.utilMemory)
+                                    text: qsTr("Mem bus: %1").arg(win.fmt(modelData.utilMemory))
                                     font.pixelSize: 12
                                     color: win.subtleFg
                                 }
