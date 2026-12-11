@@ -13,6 +13,12 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.8.1 — 2026-12-11
+
+- README with screenshots (captured with fake GPU data so the public
+  repo doesn't leak real UUIDs or serials) and a full set of
+  install / build / shortcut / tray notes.
+
 ## 0.8.0 — 2026-12-11
 
 - PCI slot moved out of the top subtitle into the bottom-right corner of
