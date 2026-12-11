@@ -204,7 +204,10 @@ private slots:
     }
 
     void primaryActionTogglesPause() {
+        // Point at a harmless command so toggling paused back on doesn't shell
+        // out to the real nvidia-smi and leak a child past the test.
         Backend backend;
+        backend.setCommand("/bin/true", {});
         QVERIFY(!backend.paused());
         backend.primaryAction();
         QVERIFY(backend.paused());

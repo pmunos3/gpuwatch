@@ -13,6 +13,14 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.8.4 — 2026-12-11
+
+- Backend terminates (then kills) any running nvidia-smi subprocess on
+  shutdown, so the app exits cleanly and the test suite no longer
+  emits `QProcess: Destroyed while process is still running`. The
+  pause-toggle test now points at `/bin/true` so it doesn't shell out
+  to the real nvidia-smi.
+
 ## 0.8.3 — 2026-12-11
 
 - CI falls back to an explicit dep list until the PKGBUILD lands in

@@ -18,6 +18,7 @@ class Backend : public QObject {
 
 public:
     explicit Backend(QObject *parent = nullptr);
+    ~Backend() override;
 
     QVariantList gpus() const { return m_gpus; }
     QString error() const { return m_error; }

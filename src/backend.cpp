@@ -4,6 +4,18 @@
 #include <QLocale>
 #include <QRegularExpression>
 
+Backend::~Backend() {
+    // Qt warns "QProcess: Destroyed while process is still running" otherwise.
+    // Terminate politely, then force-kill if the process ignores it, so the
+    // app (and the tests, under QT_QPA_PLATFORM=offscreen) exit cleanly.
+    if (m_process.state() != QProcess::NotRunning) {
+        m_process.terminate();
+        if (!m_process.waitForFinished(500))
+            m_process.kill();
+        m_process.waitForFinished(500);
+    }
+}
+
 Backend::Backend(QObject *parent) : QObject(parent) {
     m_program = "nvidia-smi";
     m_args = QStringList{
