@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to gpuwatch are listed here. Each change ships as its own
+tagged release.
+
+## Versioning
+
+- **Patch** (`0.1.1` → `0.1.2`): bug fix or wording tweak, no behaviour change.
+- **Minor** (`0.1.x` → `0.2.0`): a new user-visible feature, or a look change
+  that shows up in the window or tray.
+- **Major** (`0.x.y` → `1.0.0`): reserved for the first stable release.
+
+Every commit that users would notice earns a tag, incremented by the rule
+above, and pushed with the commit.
+
+## 0.5.0 — 2026-12-10
+
+- Fields nvidia-smi doesn't report ([N/A]) render as "Not Reported" in the
+  window and the tray tooltip.
+
+## 0.4.0 — 2026-12-10
+
+- Each card shows its UUID, and its serial on parts that ship one. Added to
+  the tray tooltip as well.
+
+## 0.3.0 — 2026-12-10
+
+- An animated mini GPU card beside each row, with fans whose spin tracks
+  utilization.
+- A system tray indicator with a per-GPU tooltip, show/hide on click, and a
+  menu to show the window, pause polling, or quit.
+
+## 0.2.0 — 2026-12-10
+
+- Icon redrawn as a dual-fan GPU card over a yellow activity sparkline.
+
+## 0.1.0 — 2026-12-10
+
+- First version: a window of per-GPU temperature, power, utilization, and
+  memory, polling nvidia-smi once a second. Space pauses, R refreshes, ?
+  shows the shortcuts, Q quits.
