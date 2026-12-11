@@ -1,3 +1,56 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#FFD60A"/>
+  <!-- Rounded tile backdrop so the icon reads in the launcher grid. -->
+  <rect width="64" height="64" rx="14" fill="#0E1116"/>
+
+  <!-- PCB: a dark green board, short bracket on the left with two DP slots. -->
+  <g transform="translate(4 20)">
+    <!-- Mounting bracket -->
+    <rect x="0" y="-4" width="4" height="34" rx="1" fill="#C8CED6"/>
+    <rect x="1" y="2"  width="2" height="6" rx="0.5" fill="#0E1116"/>
+    <rect x="1" y="12" width="2" height="6" rx="0.5" fill="#0E1116"/>
+    <rect x="1" y="22" width="2" height="6" rx="0.5" fill="#0E1116"/>
+
+    <!-- Board -->
+    <rect x="4" y="0" width="56" height="26" rx="2" fill="#0B3B2E"/>
+
+    <!-- Cooler shroud -->
+    <rect x="6" y="2" width="52" height="22" rx="3" fill="#1C2129"/>
+    <rect x="6" y="2" width="52" height="22" rx="3" fill="none" stroke="#2A313B" stroke-width="0.6"/>
+
+    <!-- Fan A -->
+    <g transform="translate(19 13)">
+      <circle r="9" fill="#11151B"/>
+      <circle r="9" fill="none" stroke="#2A313B" stroke-width="0.6"/>
+      <g fill="#3AA7FF" opacity="0.85">
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(72)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(144)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(216)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(288)"/>
+      </g>
+      <circle r="1.6" fill="#C8CED6"/>
+    </g>
+
+    <!-- Fan B -->
+    <g transform="translate(45 13)">
+      <circle r="9" fill="#11151B"/>
+      <circle r="9" fill="none" stroke="#2A313B" stroke-width="0.6"/>
+      <g fill="#3AA7FF" opacity="0.85">
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(72)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(144)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(216)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(288)"/>
+      </g>
+      <circle r="1.6" fill="#C8CED6"/>
+    </g>
+
+    <!-- Power connector on the top right -->
+    <rect x="48" y="-2" width="8" height="3" rx="0.6" fill="#1C2129" stroke="#2A313B" stroke-width="0.4"/>
+  </g>
+
+  <!-- A small activity line under the card, the "watch" part. -->
+  <polyline points="8,52 16,52 20,46 26,56 32,49 40,53 46,45 52,50 56,50"
+            fill="none" stroke="#FFD60A" stroke-width="1.6"
+            stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
