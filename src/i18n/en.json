@@ -1,0 +1,17 @@
+{
+  "Free: %1": "Free: %1",
+  "GPU": "GPU",
+  "Mem bus: %1": "Mem bus: %1",
+  "Memory": "Memory",
+  "Pause or resume": "Pause or resume",
+  "Paused": "Paused",
+  "Quit": "Quit",
+  "Reading…": "Reading…",
+  "Refresh now": "Refresh now",
+  "Reserved: %1": "Reserved: %1",
+  "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "Updated %1": "Updated %1",
+  "Waiting for nvidia-smi…": "Waiting for nvidia-smi…",
+  "nvidia-smi failed (exit %1)": "nvidia-smi failed (exit %1)",
+  "nvidia-smi returned no GPU rows": "nvidia-smi returned no GPU rows"
+}

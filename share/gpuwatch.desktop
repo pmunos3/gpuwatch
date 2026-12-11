@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GPU Watch
+Comment=One line on what it does
+Exec=gpuwatch %f
+Icon=gpuwatch
+Terminal=false
+Categories=Utility;
+StartupWMClass=gpuwatch

@@ -1,0 +1,17 @@
+{
+  "Free: %1": "Fri: %1",
+  "GPU": "GPU",
+  "Mem bus: %1": "Hukommelsesbus: %1",
+  "Memory": "Hukommelse",
+  "Pause or resume": "Pause eller fortsæt",
+  "Paused": "Pauseret",
+  "Quit": "Afslut",
+  "Reading…": "Læser…",
+  "Refresh now": "Opdater nu",
+  "Reserved: %1": "Reserveret: %1",
+  "Show or hide the shortcuts": "Vis eller skjul genvejene",
+  "Updated %1": "Opdateret %1",
+  "Waiting for nvidia-smi…": "Venter på nvidia-smi…",
+  "nvidia-smi failed (exit %1)": "nvidia-smi fejlede (kode %1)",
+  "nvidia-smi returned no GPU rows": "nvidia-smi returnerede ingen GPU-rækker"
+}
