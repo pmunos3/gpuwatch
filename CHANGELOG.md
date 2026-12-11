@@ -13,6 +13,13 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.8.3 — 2026-12-11
+
+- CI falls back to an explicit dep list until the PKGBUILD lands in
+  omarchy-pkgs (the scaffold's unconditional curl was 404-ing and
+  failing every job with exit 22). checkout bumped to v5 to clear the
+  Node 20 deprecation notice.
+
 ## 0.8.1 — 2026-12-11
 
 - README with screenshots (captured with fake GPU data so the public
