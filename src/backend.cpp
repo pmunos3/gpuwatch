@@ -7,7 +7,7 @@
 Backend::Backend(QObject *parent) : QObject(parent) {
     m_program = "nvidia-smi";
     m_args = QStringList{
-        "--query-gpu=index,name,temperature.gpu,power.draw,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu,uuid,serial,fan.speed",
+        "--query-gpu=index,name,temperature.gpu,power.draw,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu,uuid,serial,fan.speed,pci.bus_id",
         "--format=csv",
     };
     m_timer.setInterval(1000);
@@ -116,6 +116,7 @@ QVariantList Backend::parseCsv(const QString &csv, QString *error) {
         row["uuid"] = fields.size() > 10 ? f(10) : QString();
         row["serial"] = fields.size() > 11 ? f(11) : QString();
         row["fan"] = fields.size() > 12 ? f(12) : QString();
+        row["pci"] = fields.size() > 13 ? f(13) : QString();
         row["memoryUsedMiB"] = num(f(7));
         row["memoryTotalMiB"] = num(f(4));
         row["utilGpuPct"] = num(f(9));

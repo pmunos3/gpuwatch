@@ -13,6 +13,11 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.7.0 — 2026-12-10
+
+- PCI bus id per card in the subtitle line (and tray tooltip), so the UUID
+  can be matched to a physical slot.
+
 ## 0.6.0 — 2026-12-10
 
 - Fan speed per card in the header (and tray tooltip), with "Not Reported"

@@ -28,6 +28,15 @@ ApplicationWindow {
         return (!value || value === "[N/A]" || value === "N/A") ? qsTr("Not Reported") : value
     }
 
+    // PCI ids arrive as domain:bus:device.function (domain almost always 0);
+    // show the short BDF so the subtitle fits.
+    function shortPci(value) {
+        if (!value || value === "[N/A]" || value === "N/A")
+            return qsTr("Not Reported")
+        const parts = value.split(":")
+        return parts.length >= 3 ? parts.slice(-2).join(":") : value
+    }
+
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
     Shortcut { sequence: "Space"; onActivated: backend.primaryAction() }
@@ -123,8 +132,9 @@ ApplicationWindow {
                                         elide: Text.ElideRight
                                     }
                                     Label {
-                                        text: win.fmt(modelData.uuid) + "  ·  "
-                                              + qsTr("S/N: %1").arg(win.fmt(modelData.serial))
+                                        text: win.fmt(modelData.uuid)
+                                              + "  ·  " + qsTr("S/N: %1").arg(win.fmt(modelData.serial))
+                                              + "  ·  " + qsTr("PCI: %1").arg(win.shortPci(modelData.pci))
                                         font.pixelSize: 11
                                         font.family: "monospace"
                                         color: win.subtleFg

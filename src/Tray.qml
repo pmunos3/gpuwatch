@@ -23,7 +23,7 @@ SystemTrayIcon {
             return "#" + row.index + " " + row.name
                 + " · " + fmt(row.utilGpu) + " · " + fmt(row.memoryUsed) + "/" + fmt(row.memoryTotal)
                 + " · " + fmt(row.temperature) + "°C · " + fmt(row.power) + fanPart
-                + "\n   " + fmt(row.uuid) + "  S/N " + fmt(row.serial)
+                + "\n   " + fmt(row.uuid) + "  S/N " + fmt(row.serial) + "  PCI " + fmt(row.pci)
         }).join("\n")
     }
 
