@@ -13,9 +13,11 @@ SystemTrayIcon {
         if (g.length === 0)
             return qsTr("GPU Watch")
         return g.map(function (row) {
+            const sn = (row.serial && row.serial !== "[N/A]") ? "  S/N " + row.serial : ""
             return "#" + row.index + " " + row.name
                 + " · " + row.utilGpu + " · " + row.memoryUsed + "/" + row.memoryTotal
                 + " · " + row.temperature + "°C"
+                + "\n   " + row.uuid + sn
         }).join("\n")
     }
 

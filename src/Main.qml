@@ -103,12 +103,28 @@ ApplicationWindow {
                                     Layout.preferredWidth: 64
                                     Layout.preferredHeight: 42
                                 }
-                                Label {
-                                    text: "#" + modelData.index + "  " + modelData.name
-                                    font.pixelSize: 16
-                                    font.bold: true
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    elide: Text.ElideRight
+                                    spacing: 2
+                                    Label {
+                                        text: "#" + modelData.index + "  " + modelData.name
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        // UUID is always there; serial only on cards that ship it
+                                        // (data-center parts, mostly), so skip the [N/A] clutter.
+                                        readonly property string serial: modelData.serial && modelData.serial !== "[N/A]"
+                                            ? "  ·  " + qsTr("S/N: %1").arg(modelData.serial) : ""
+                                        text: modelData.uuid + serial
+                                        font.pixelSize: 11
+                                        font.family: "monospace"
+                                        color: win.subtleFg
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
                                 }
                                 Label {
                                     text: modelData.temperature + "°C  ·  " + modelData.power

@@ -172,9 +172,9 @@ private slots:
     void parsesNvidiaSmiCsv() {
         const QString csv = QString::fromUtf8(
             "index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB],"
-            " memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%]\n"
-            "0, NVIDIA T400, 35, [N/A], 2048 MiB, 363 MiB, 1183 MiB, 504 MiB, 18 %, 24 %\n"
-            "1, NVIDIA GeForce RTX 3060, 38, 10.41 W, 12288 MiB, 358 MiB, 1530 MiB, 10402 MiB, 0 %, 55 %\n");
+            " memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%], uuid, serial\n"
+            "0, NVIDIA T400, 35, [N/A], 2048 MiB, 363 MiB, 1183 MiB, 504 MiB, 18 %, 24 %, GPU-abc, 1234\n"
+            "1, NVIDIA GeForce RTX 3060, 38, 10.41 W, 12288 MiB, 358 MiB, 1530 MiB, 10402 MiB, 0 %, 55 %, GPU-def, [N/A]\n");
         QString error;
         const QVariantList rows = Backend::parseCsv(csv, &error);
         QVERIFY(error.isEmpty());
@@ -187,10 +187,14 @@ private slots:
         QCOMPARE(first.value("memoryTotalMiB").toDouble(), 2048.0);
         QCOMPARE(first.value("memoryUsedMiB").toDouble(), 504.0);
         QCOMPARE(first.value("utilGpuPct").toDouble(), 24.0);
+        QCOMPARE(first.value("uuid").toString(), QString("GPU-abc"));
+        QCOMPARE(first.value("serial").toString(), QString("1234"));
 
         const QVariantMap second = rows.at(1).toMap();
         QCOMPARE(second.value("utilGpuPct").toDouble(), 55.0);
         QCOMPARE(second.value("memoryUsed").toString(), QString("10402 MiB"));
+        QCOMPARE(second.value("uuid").toString(), QString("GPU-def"));
+        QCOMPARE(second.value("serial").toString(), QString("[N/A]"));
     }
 
     void reportsEmptyOutputAsError() {

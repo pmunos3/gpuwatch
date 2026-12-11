@@ -7,7 +7,7 @@
 Backend::Backend(QObject *parent) : QObject(parent) {
     m_program = "nvidia-smi";
     m_args = QStringList{
-        "--query-gpu=index,name,temperature.gpu,power.draw,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu",
+        "--query-gpu=index,name,temperature.gpu,power.draw,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu,uuid,serial",
         "--format=csv",
     };
     m_timer.setInterval(1000);
@@ -111,6 +111,10 @@ QVariantList Backend::parseCsv(const QString &csv, QString *error) {
         row["memoryUsed"] = f(7);
         row["utilMemory"] = f(8);
         row["utilGpu"] = f(9);
+        // uuid and serial were added later; older nvidia-smi builds that
+        // return fewer columns still show the rest without failing here.
+        row["uuid"] = fields.size() > 10 ? f(10) : QString();
+        row["serial"] = fields.size() > 11 ? f(11) : QString();
         row["memoryUsedMiB"] = num(f(7));
         row["memoryTotalMiB"] = num(f(4));
         row["utilGpuPct"] = num(f(9));
