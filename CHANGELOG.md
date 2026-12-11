@@ -13,6 +13,12 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.8.0 — 2026-12-11
+
+- PCI slot moved out of the top subtitle into the bottom-right corner of
+  each card, under the memory counts. The subtitle now carries just UUID
+  and S/N.
+
 ## 0.7.1 — 2026-12-10
 
 - Temperature, power, and fan speed nudged up onto the name line, a touch

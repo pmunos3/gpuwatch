@@ -136,7 +136,6 @@ ApplicationWindow {
                                     Label {
                                         text: win.fmt(modelData.uuid)
                                               + "  ·  " + qsTr("S/N: %1").arg(win.fmt(modelData.serial))
-                                              + "  ·  " + qsTr("PCI: %1").arg(win.shortPci(modelData.pci))
                                         font.pixelSize: 11
                                         font.family: "monospace"
                                         color: win.subtleFg
@@ -219,6 +218,12 @@ ApplicationWindow {
                                     color: win.subtleFg
                                 }
                                 Item { Layout.fillWidth: true }
+                                Label {
+                                    text: qsTr("PCI: %1").arg(win.shortPci(modelData.pci))
+                                    font.pixelSize: 12
+                                    font.family: "monospace"
+                                    color: win.subtleFg
+                                }
                             }
                         }
                     }
