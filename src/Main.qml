@@ -120,10 +120,12 @@ ApplicationWindow {
                                     utilization: modelData.fanPct >= 0 ? modelData.fanPct : modelData.utilGpuPct
                                     Layout.preferredWidth: 64
                                     Layout.preferredHeight: 42
+                                    Layout.alignment: Qt.AlignTop
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 2
+                                    Layout.alignment: Qt.AlignTop
+                                    spacing: 3
                                     Label {
                                         text: "#" + modelData.index + "  " + modelData.name
                                         font.pixelSize: 16
@@ -148,7 +150,11 @@ ApplicationWindow {
                                     text: win.fmt(modelData.temperature) + "°C  ·  "
                                           + win.fmt(modelData.power) + fanPart
                                     color: theme.accent
-                                    font.pixelSize: 14
+                                    font.pixelSize: 15
+                                    font.bold: true
+                                    // Sits on the name line so the subtitle below has clear room.
+                                    Layout.alignment: Qt.AlignTop
+                                    topPadding: 2
                                 }
                             }
 

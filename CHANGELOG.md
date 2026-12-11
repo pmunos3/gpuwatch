@@ -13,6 +13,11 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.7.1 — 2026-12-10
+
+- Temperature, power, and fan speed nudged up onto the name line, a touch
+  bolder; the UUID/S/N/PCI subtitle now sits clear beneath with no overlap.
+
 ## 0.7.0 — 2026-12-10
 
 - PCI bus id per card in the subtitle line (and tray tooltip), so the UUID
