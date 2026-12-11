@@ -45,6 +45,14 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
 
+    // The tray lives in its own QML tree so the window test can load Main.qml
+    // alone, without a System Tray host. It needs the window handle to show
+    // and hide, so expose it as a context property before loading.
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        engine.rootContext()->setContextProperty("mainWindow", window);
+        engine.load(QUrl("qrc:/Tray.qml"));
+    }
+
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
     // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,

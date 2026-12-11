@@ -98,6 +98,11 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 spacing: 12
 
+                                CardIcon {
+                                    utilization: modelData.utilGpuPct
+                                    Layout.preferredWidth: 64
+                                    Layout.preferredHeight: 42
+                                }
                                 Label {
                                     text: "#" + modelData.index + "  " + modelData.name
                                     font.pixelSize: 16
