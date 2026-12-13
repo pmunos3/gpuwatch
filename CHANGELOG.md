@@ -13,6 +13,19 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.8 — 2026-12-13
+
+- Fix the v0.17.7 orphan-killer that was killing itself. The
+  ExecStartPre shell's own command line contains the pattern
+  `.local/bin/gpuwatch` (as its own argument to pkill), so
+  `pkill -f` matched and killed the pre-exec shell before the
+  main process could start — the service wedged in `activating`.
+  Replaced with
+  `pgrep -xf "%h/.local/bin/gpuwatch --quiet" | xargs -r kill -KILL`
+  — exact full-command-line match, so the pre-exec shell (whose
+  cmdline is a longer `sh -c ...`) can't match itself. `-xf` plus
+  `xargs -r` makes the no-orphan case a clean no-op.
+
 ## 0.17.7 — 2026-12-13
 
 - The systemd user service now kills any orphan gpuwatch process
