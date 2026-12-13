@@ -70,6 +70,11 @@ public:
     // Returns a single-row list (one iGPU per frame) or empty on failure.
     static QVariantList parseIntelGpuTop(const QByteArray &frameJson);
 
+    // Parse one `rocm-smi -j` dump into the normalized row schema.
+    // rocm-smi prints a single JSON object keyed by "card0", "card1", ...;
+    // each card becomes one row. Empty list on malformed input.
+    static QVariantList parseRocmSmi(const QByteArray &frameJson);
+
     // Default args used for every source. The caller (tests) can override via
     // setCommand; sources built from config use these.
     static QStringList defaultQueryArgs();

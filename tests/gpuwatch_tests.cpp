@@ -328,6 +328,72 @@ private slots:
         QCOMPARE(row.value("serial").toString(), QString("[N/A]"));
     }
 
+    void parsesRocmSmiMultiCard() {
+        // Real-shape rocm-smi -j output with two Radeon RX 7900 XTX cards
+        // plus a non-card "system" sibling that must be ignored. card0 has
+        // all fields; card1 reports edge temp as "N/A" to prove we don't
+        // substitute a bogus number. VRAM bytes are typical 24 GiB cards.
+        const QByteArray dump = R"JSON({
+            "card0": {
+                "GPU ID": "0x744c",
+                "Unique ID": "0x5f1b8c0c6dc07db0",
+                "Card series": "Radeon RX 7900 XTX",
+                "Card model": "0x5204",
+                "Temperature (Sensor edge) (C)": "42.0",
+                "Temperature (Sensor junction) (C)": "43.0",
+                "Average Graphics Package Power (W)": "32.0",
+                "GPU use (%)": "15",
+                "GPU Memory Allocated (VRAM%)": "30",
+                "VRAM Total Memory (B)": "25753026560",
+                "VRAM Total Used Memory (B)": "7725408256"
+            },
+            "card1": {
+                "GPU ID": "0x744c",
+                "Unique ID": "0x5f1b8c0c6dc07dc0",
+                "Card series": "Radeon RX 7900 XTX",
+                "Temperature (Sensor edge) (C)": "N/A",
+                "Average Graphics Package Power (W)": "28.5",
+                "GPU use (%)": "0",
+                "VRAM Total Memory (B)": "25753026560",
+                "VRAM Total Used Memory (B)": "0"
+            },
+            "system": {
+                "Driver version": "6.7.0"
+            }
+        })JSON";
+        const QVariantList rows = Backend::parseRocmSmi(dump);
+        QCOMPARE(rows.size(), 2);
+
+        const QVariantMap c0 = rows[0].toMap();
+        QCOMPARE(c0.value("index").toInt(), 0);
+        QCOMPARE(c0.value("name").toString(), QString("Radeon RX 7900 XTX"));
+        QCOMPARE(c0.value("tempCelsius").toDouble(), 42.0);
+        QCOMPARE(c0.value("temperature").toString(), QString("42.00"));
+        QCOMPARE(c0.value("power").toString(), QString("32.00 W"));
+        QCOMPARE(c0.value("utilGpuPct").toDouble(), 15.0);
+        QCOMPARE(c0.value("utilGpu").toString(), QString("15 %"));
+        QCOMPARE(c0.value("memoryTotal").toString(), QString("24560 MiB"));
+        QCOMPARE(c0.value("memoryUsed").toString(), QString("7367 MiB"));
+        QCOMPARE(c0.value("utilMemory").toString(), QString("30 %"));
+        QCOMPARE(c0.value("uuid").toString(), QString("0x5f1b8c0c6dc07db0"));
+
+        // card1's temp is "N/A" — must come through as empty string, not
+        // a fake 0°C reading that would poison alert thresholds.
+        const QVariantMap c1 = rows[1].toMap();
+        QCOMPARE(c1.value("index").toInt(), 1);
+        QCOMPARE(c1.value("temperature").toString(), QString());
+        QCOMPARE(c1.value("tempCelsius").toDouble(), 0.0);
+        QCOMPARE(c1.value("power").toString(), QString("28.50 W"));
+        QCOMPARE(c1.value("uuid").toString(), QString("0x5f1b8c0c6dc07dc0"));
+    }
+
+    void rocmSmiRejectsGarbage() {
+        QCOMPARE(Backend::parseRocmSmi(QByteArray("{not: json}")).size(), 0);
+        QCOMPARE(Backend::parseRocmSmi(QByteArray()).size(), 0);
+        // Valid JSON but no "cardN" keys → empty list.
+        QCOMPARE(Backend::parseRocmSmi(QByteArray(R"({"system":{"x":1}})")).size(), 0);
+    }
+
     void intelGpuTopRejectsGarbage() {
         // Malformed JSON → empty list (not a crash, not a bogus row).
         QCOMPARE(Backend::parseIntelGpuTop(QByteArray("{not: json}")).size(), 0);

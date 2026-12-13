@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include <cmath>
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -25,6 +27,144 @@ QStringList Backend::defaultQueryArgs() {
         "--query-gpu=index,name,temperature.gpu,power.draw,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu,uuid,serial,fan.speed,pci.bus_id",
         "--format=csv",
     };
+}
+
+namespace {
+// rocm-smi -j returns every numeric value as a JSON string, not a number.
+// This pulls a double out of a JSON value regardless of the container type,
+// returning qQNaN() for "N/A", "Not Supported", empty, or missing.
+double rocmNum(const QJsonValue &v) {
+    if (v.isDouble()) return v.toDouble();
+    const QString s = v.toString().trimmed();
+    if (s.isEmpty() || s.compare("N/A", Qt::CaseInsensitive) == 0
+            || s.startsWith("Not", Qt::CaseInsensitive))
+        return qQNaN();
+    bool ok = false;
+    const double d = s.toDouble(&ok);
+    return ok ? d : qQNaN();
+}
+
+// rocm-smi's VRAM fields are plain byte counts as strings. Format them the
+// way NVIDIA's nvidia-smi output prints memory ("1234 MiB") so the QML
+// labels downstream show a consistent unit across vendors.
+QString bytesToMiBString(double bytes) {
+    if (!std::isfinite(bytes)) return QStringLiteral("[N/A]");
+    return QString("%1 MiB").arg(qint64(bytes / (1024.0 * 1024.0)));
+}
+
+// Scan an rocm-smi card object for the first key that starts with `prefix`
+// and return its value. rocm-smi has version drift in its key names
+// (e.g. "Temperature (Sensor edge) (C)" vs older variants), so this picks
+// up whichever variant is present.
+QJsonValue rocmFirstMatching(const QJsonObject &card, const QString &prefix) {
+    for (auto it = card.constBegin(); it != card.constEnd(); ++it) {
+        if (it.key().startsWith(prefix, Qt::CaseInsensitive))
+            return it.value();
+    }
+    return QJsonValue(QJsonValue::Undefined);
+}
+}  // namespace
+
+QVariantList Backend::parseRocmSmi(const QByteArray &frameJson) {
+    // rocm-smi -j emits a single top-level object keyed by "card0",
+    // "card1", etc. Each card's value is itself an object of field strings.
+    // We skip non-card keys (rocm-smi occasionally adds a "system"
+    // meta-entry); each card becomes one normalized row in the output list.
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(frameJson, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return {};
+    const QJsonObject root = doc.object();
+
+    QVariantList rows;
+    for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+        const QString key = it.key();
+        if (!key.startsWith("card", Qt::CaseInsensitive))
+            continue;
+        if (!it.value().isObject())
+            continue;
+        const QJsonObject card = it.value().toObject();
+        const int index = QStringView{key}.mid(4).toInt();
+
+        QVariantMap row;
+        row["index"] = index;
+
+        // Name: prefer "Card series", then "Card model", then "Device Name".
+        // Older rocm-smi uses one, newer uses another.
+        QString name = card.value("Card series").toString();
+        if (name.isEmpty()) name = card.value("Card model").toString();
+        if (name.isEmpty()) name = card.value("Device Name").toString();
+        if (name.isEmpty()) name = QStringLiteral("AMD GPU");
+        row["name"] = name;
+
+        // Temperature: edge sensor is the one that maps cleanly to the
+        // NVIDIA "GPU temp" people are used to seeing.
+        const double tempC = rocmNum(rocmFirstMatching(card, "Temperature (Sensor edge)"));
+        if (std::isfinite(tempC)) {
+            row["tempCelsius"] = tempC;
+            row["temperature"] = QString::number(tempC, 'f', 2);
+        } else {
+            row["tempCelsius"] = 0.0;
+            row["temperature"] = QString();
+        }
+
+        // Power: "Average Graphics Package Power (W)" on newer rocm-smi,
+        // "Current Socket Graphics Package Power (W)" / "Average GPU Power"
+        // on older ones. Pick the first matching variant.
+        double powerW = rocmNum(rocmFirstMatching(card, "Average Graphics Package Power"));
+        if (!std::isfinite(powerW))
+            powerW = rocmNum(rocmFirstMatching(card, "Current Socket Graphics Package Power"));
+        if (!std::isfinite(powerW))
+            powerW = rocmNum(rocmFirstMatching(card, "Average GPU Power"));
+        row["power"] = std::isfinite(powerW)
+            ? QString("%1 W").arg(QString::number(powerW, 'f', 2))
+            : QString();
+
+        // VRAM: bytes, formatted MiB to match NVIDIA output. Fields come
+        // from --showmeminfo vram.
+        const double vramTotal = rocmNum(card.value("VRAM Total Memory (B)"));
+        const double vramUsed = rocmNum(card.value("VRAM Total Used Memory (B)"));
+        row["memoryTotal"] = bytesToMiBString(vramTotal);
+        row["memoryUsed"] = bytesToMiBString(vramUsed);
+        row["memoryFree"] = std::isfinite(vramTotal) && std::isfinite(vramUsed)
+            ? bytesToMiBString(vramTotal - vramUsed) : QStringLiteral("[N/A]");
+        row["memoryReserved"] = QStringLiteral("[N/A]");
+        row["memoryTotalMiB"] = std::isfinite(vramTotal)
+            ? qint64(vramTotal / (1024.0 * 1024.0)) : 0;
+        row["memoryUsedMiB"] = std::isfinite(vramUsed)
+            ? qint64(vramUsed / (1024.0 * 1024.0)) : 0;
+
+        // GPU utilization: "GPU use (%)" is the canonical key.
+        const double util = rocmNum(card.value("GPU use (%)"));
+        if (std::isfinite(util)) {
+            row["utilGpuPct"] = util;
+            row["utilGpu"] = QString("%1 %").arg(QString::number(util, 'f', 0));
+        } else {
+            row["utilGpuPct"] = 0.0;
+            row["utilGpu"] = QStringLiteral("0 %");
+        }
+
+        // VRAM utilization percentage, if reported.
+        const double memUtil = rocmNum(card.value("GPU Memory Allocated (VRAM%)"));
+        row["utilMemory"] = std::isfinite(memUtil)
+            ? QString("%1 %").arg(QString::number(memUtil, 'f', 0))
+            : QStringLiteral("[N/A]");
+
+        // UUID: "Unique ID" when present (hex string), otherwise let the
+        // caller synthesize one from index + source id.
+        const QString uniqueId = card.value("Unique ID").toString().trimmed();
+        row["uuid"] = uniqueId;
+
+        // Serial and PCI aren't exposed by rocm-smi in this flag set;
+        // leave as N/A so the renderer treats them consistently with Intel.
+        row["serial"] = QStringLiteral("[N/A]");
+        row["fan"] = QString();
+        row["fanPct"] = -1;
+        row["pci"] = QStringLiteral("[N/A]");
+
+        rows.append(row);
+    }
+    return rows;
 }
 
 QVariantList Backend::parseIntelGpuTop(const QByteArray &frameJson) {
@@ -149,7 +289,30 @@ QList<GpuSource::Vendor> Backend::detectLocalVendors() {
     // needs CAP_PERFMON — we discover that at stream time, not here.
     if (ids.contains("0x8086") && haveCmd("intel_gpu_top"))
         out.append(GpuSource::VendorIntel);
-    // AMD wiring lands in v0.13.1.
+    // AMD: amdgpu-driven card + rocm-smi from ROCm. Hosts with only the
+    // open-source amdgpu kernel driver and no ROCm userspace won't show up
+    // here — that's deliberate, since rocm-smi is the only driverless way
+    // to read these metrics at the moment. radeontop would need its own
+    // parser; left for a later version.
+    if (ids.contains("0x1002") && haveCmd("rocm-smi"))
+        out.append(GpuSource::VendorAmd);
+    // Escape hatches for hosts where autodetect fails (unusual DRM wiring,
+    // vendor-locked kernels, docker containers without /sys bind-mounted):
+    // GPUWATCH_FORCE_VENDORS=nvidia,intel,amd forces specific sources on
+    // regardless of what /sys/class/drm reports. Also used for development
+    // on boxes that don't have the real hardware.
+    const QByteArray forced = qgetenv("GPUWATCH_FORCE_VENDORS");
+    if (!forced.isEmpty()) {
+        for (const QByteArray &v : forced.toLower().split(',')) {
+            const QByteArray t = v.trimmed();
+            if (t == "nvidia" && !out.contains(GpuSource::VendorNvidia))
+                out.append(GpuSource::VendorNvidia);
+            else if (t == "intel" && !out.contains(GpuSource::VendorIntel))
+                out.append(GpuSource::VendorIntel);
+            else if (t == "amd" && !out.contains(GpuSource::VendorAmd))
+                out.append(GpuSource::VendorAmd);
+        }
+    }
     return out;
 }
 

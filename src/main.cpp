@@ -90,7 +90,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QGuiApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.13.0");
+    QCoreApplication::setApplicationVersion("0.13.1");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -117,7 +117,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.13.0");
+    app.setApplicationVersion("0.13.1");
     const bool quiet = parser.isSet(quietOpt);
 
     // Matches the window to gpuwatch.desktop, so the compositor (Wayland app_id)

@@ -71,7 +71,10 @@ private:
     void flushProcIteration();
     // Intel streaming: intel_gpu_top -J emits a JSON array of frames; we
     // split at object boundaries and parse each full frame.
-    void processIntelJson(const QByteArray &chunk);
+    // Handles both intel_gpu_top -J (continuous JSON array of frames) and
+    // the rocm-smi -j shell loop (one complete JSON object per sample),
+    // dispatching to the right parser based on m_vendor.
+    void processJsonFrames(const QByteArray &chunk);
     void processBatch(const QString &gpuPart, const QString &procPart);  // one-shot fallback
     void emitWithProcs(QVariantList rows);
     void onFinished(int code, QProcess::ExitStatus status);

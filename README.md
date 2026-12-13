@@ -125,11 +125,18 @@ packages). gpuwatch auto-detects whichever vendor tools are on your
 |--------|-----------------------------|----------------------------------------------------------------------------|--------|
 | NVIDIA | `nvidia-smi`                | none                                                                       | full   |
 | Intel  | `intel_gpu_top`             | `CAP_PERFMON` — passwordless `sudo` or `setcap cap_perfmon,cap_sys_admin+ep /usr/bin/intel_gpu_top` | metrics only (no temp, no VRAM — Intel iGPU doesn't expose them via this tool) |
-| AMD    | `rocm-smi` (v0.13.1)        | none                                                                       | coming |
+| AMD    | `rocm-smi` (from ROCm)      | none (sudo -n fallback for locked-down sensor paths)                        | metrics only (temp, power, util, VRAM bytes) — no process list |
 
-A mixed host (e.g. NVIDIA dGPU + Intel iGPU) shows both as separate
-cards under the same **local** section. SSH remote hosts remain
-NVIDIA-only in v0.13; Intel/AMD over SSH lands in v0.14.
+A mixed host (e.g. NVIDIA dGPU + Intel iGPU, or NVIDIA dGPU +
+multiple Radeon cards) shows every card as a separate row under the
+same **local** section. SSH remote hosts remain NVIDIA-only in
+v0.13; Intel/AMD over SSH lands in v0.14.
+
+If autodetect misses a vendor on your box — e.g. inside a container
+without `/sys` bind-mounted, or with an unusual DRM wiring — set
+`GPUWATCH_FORCE_VENDORS=nvidia,intel,amd` (any subset) and gpuwatch
+will spin up one source per listed vendor regardless of what
+`/sys/class/drm` reports.
 
 On some bleeding-edge Wayland compositors the bundled Qt Wayland
 plugin may not match what your compositor speaks. If the AppImage

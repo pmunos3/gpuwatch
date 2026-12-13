@@ -47,13 +47,34 @@ QString buildIntelCmd() {
         "  exec stdbuf -oL intel_gpu_top -J; "
         "fi";
 }
+
+// rocm-smi -j emits one complete JSON object per invocation (not a stream),
+// so we wrap it in a sampling loop that prints each dump followed by a
+// newline — the JSON frame parser in GpuSource splits on brace depth, so
+// the newline is cosmetic. Sampling interval is fixed at 1 s to match
+// NVIDIA's `-lms 1000`. rocm-smi runs unprivileged in most configurations
+// (it reads /sys/class/drm/card*/device/); the sudo-n fallback is still
+// here so hosts that put the sensors behind root (older kernel configs,
+// container contexts) keep working.
+QString buildAmdCmd() {
+    return
+        "trap 'kill 0' EXIT INT TERM; "
+        "RSMI=$(command -v rocm-smi) || { echo 'rocm-smi not found' >&2; exit 127; }; "
+        "if sudo -n true 2>/dev/null; then RSMI=\"sudo -n $RSMI\"; fi; "
+        "while :; do "
+        "  $RSMI --showid --showproductname --showtemp --showuse --showmemuse "
+        "    --showmeminfo vram --showpower --showuniqueid -j 2>/dev/null; "
+        "  echo; "
+        "  sleep 1; "
+        "done";
+}
 }  // namespace
 
 QString GpuSource::vendorStreamCmd(Vendor v, const QStringList &queryArgs) {
     switch (v) {
         case VendorNvidia: return buildNvidiaCmd(queryArgs);
         case VendorIntel:  return buildIntelCmd();
-        case VendorAmd:    return QStringLiteral("echo 'AMD not yet implemented' >&2; exit 2");
+        case VendorAmd:    return buildAmdCmd();
     }
     return {};
 }
@@ -176,13 +197,15 @@ void GpuSource::onReadyRead() {
     const QByteArray chunk = m_process.readAllStandardOutput();
     m_buffer.append(chunk);
     m_rawAccum.append(chunk);
-    if (m_vendor == VendorIntel) {
-        // intel_gpu_top -J streams a JSON array of frame objects; parse by
-        // tracking brace depth. Not line-oriented.
-        processIntelJson(chunk);
+    if (m_vendor == VendorIntel || m_vendor == VendorAmd) {
+        // Both Intel (intel_gpu_top -J, continuous JSON array) and AMD
+        // (rocm-smi -j in a shell loop, one JSON object per cycle)
+        // parse the same way: accumulate bytes until brace depth returns
+        // to zero, then hand the complete frame to the vendor's parser.
+        processJsonFrames(chunk);
         return;
     }
-    // NVIDIA (and AMD, once wired): line-tagged G|/P| streams.
+    // NVIDIA: line-tagged G|/P| streams.
     for (;;) {
         const int nl = m_buffer.indexOf('\n');
         if (nl < 0) break;
@@ -192,14 +215,15 @@ void GpuSource::onReadyRead() {
     }
 }
 
-void GpuSource::processIntelJson(const QByteArray &chunk) {
+void GpuSource::processJsonFrames(const QByteArray &chunk) {
     // Walk the chunk byte-by-byte, tracking brace depth. When depth returns
     // to zero after being >0, we have a complete top-level frame object.
-    // The outer `[` and separating `,` characters are also fed through but
-    // don't affect nesting; they only arrive at depth 0.
+    // The Intel stream's outer `[` and separating `,` and the AMD loop's
+    // blank-line separators are all fed through but don't affect nesting;
+    // they only arrive at depth 0, where we skip them.
     for (int i = 0; i < chunk.size(); ++i) {
         const char c = chunk[i];
-        if (m_jsonDepth == 0 && c != '{') continue;  // skip `[`, `,`, whitespace
+        if (m_jsonDepth == 0 && c != '{') continue;
         m_jsonFrame.append(c);
         if (c == '{') ++m_jsonDepth;
         else if (c == '}') {
@@ -207,14 +231,23 @@ void GpuSource::processIntelJson(const QByteArray &chunk) {
             if (m_jsonDepth == 0) {
                 const QByteArray frame = m_jsonFrame;
                 m_jsonFrame.clear();
-                QVariantList rows = Backend::parseIntelGpuTop(frame);
+                QVariantList rows = m_vendor == VendorIntel
+                    ? Backend::parseIntelGpuTop(frame)
+                    : Backend::parseRocmSmi(frame);
                 if (rows.isEmpty()) continue;
-                // One Intel iGPU → one normalized row; stamp a stable
-                // per-host UUID so sparklines and thresholds track.
+                // Stamp a stable per-host UUID when the vendor's parser
+                // couldn't synthesize one (Intel never can; AMD can when
+                // rocm-smi reports a Unique ID). The source id is already
+                // unique across hosts (`local:amd`, `ssh:<alias>:amd`), so
+                // prefixing with vendor+card index keeps sparklines and
+                // thresholds steady across restarts.
                 for (int r = 0; r < rows.size(); ++r) {
                     QVariantMap row = rows[r].toMap();
-                    if (row.value("uuid").toString().isEmpty())
-                        row["uuid"] = QString("intel-igpu-%1").arg(m_id);
+                    if (row.value("uuid").toString().isEmpty()) {
+                        const QString tag = m_vendor == VendorIntel ? "intel-igpu" : "amd";
+                        row["uuid"] = QString("%1-%2-%3").arg(
+                            tag, m_id, row.value("index").toString());
+                    }
                     rows[r] = row;
                 }
                 emitWithProcs(std::move(rows));

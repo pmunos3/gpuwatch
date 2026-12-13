@@ -13,6 +13,39 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.13.1 — 2026-12-13
+
+- AMD GPU support via `rocm-smi -j`. gpuwatch now auto-detects an AMD
+  card via `/sys/class/drm/card*/device/vendor = 0x1002` combined with
+  `rocm-smi` on `PATH`, and polls once a second in a shell loop
+  (rocm-smi is one-shot, not a persistent stream like `nvidia-smi`).
+  Each `cardN` key becomes one row; VRAM bytes are formatted as MiB to
+  match NVIDIA output; "Unique ID" is lifted directly as the UUID so
+  sparklines and thresholds track across restarts.
+- Multi-card AMD hosts supported — one `rocm-smi -j` dump surfaces
+  `card0`, `card1`, ... and each gets its own card in the window.
+- Honest N/A on missing values. Temperature reported as `"N/A"` or
+  `"Not Supported"` stays empty (em-dash in the header, no sparkline
+  flatline at zero).
+- Key-name version drift absorbed. rocm-smi's key names have shifted
+  over releases (`Average Graphics Package Power` vs
+  `Current Socket Graphics Package Power` vs `Average GPU Power`);
+  the parser picks the first matching variant so one build works
+  across ROCm 5.x and 6.x.
+- `GPUWATCH_FORCE_VENDORS=nvidia,intel,amd` escape hatch added for
+  hosts where `/sys/class/drm` lookup fails (unusual kernels,
+  containers without `/sys` bind-mounted, development on
+  non-matching hardware).
+- 2 new test cases for the rocm-smi JSON parser (multi-card dump
+  including an "N/A" temp, malformed-input rejection) — suite is at
+  32 cases.
+
+**Caveat:** this release's AMD code path was validated end-to-end
+against a locally-staged `rocm-smi` that emits a real-shape JSON
+dump, but has not been run on actual AMD hardware yet. Please open
+a GitHub issue if your first-run fails; include your rocm-smi
+version and one sample `rocm-smi -j` dump.
+
 ## 0.13.0 — 2026-12-13
 
 - Intel iGPU support. gpuwatch now auto-detects an Intel iGPU via
