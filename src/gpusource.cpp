@@ -23,7 +23,7 @@ QString buildNvidiaCmd(const QStringList &queryArgs) {
     QString gpuFields;
     for (const QString &a : queryArgs) gpuFields += " " + a;
     return QString(
-        "trap 'kill 0' EXIT INT TERM; "
+        "trap 'trap - EXIT INT TERM; kill 0' EXIT INT TERM; "
         "stdbuf -oL nvidia-smi%1 -lms 1000 | sed -u 's/^/G|/' & "
         "while :; do "
         "nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv "
@@ -40,7 +40,7 @@ QString buildNvidiaCmd(const QStringList &queryArgs) {
 // alive with the second command's exit status.
 QString buildIntelCmd() {
     return
-        "trap 'kill 0' EXIT INT TERM; "
+        "trap 'trap - EXIT INT TERM; kill 0' EXIT INT TERM; "
         "if sudo -n true 2>/dev/null; then "
         "  exec stdbuf -oL sudo -n intel_gpu_top -J; "
         "else "
@@ -65,7 +65,7 @@ QString buildAmdCmd() {
     // builds, so we silence stderr on it — a missing option means no
     // process list that cycle, not a crash.
     return
-        "trap 'kill 0' EXIT INT TERM; "
+        "trap 'trap - EXIT INT TERM; kill 0' EXIT INT TERM; "
         "RSMI=$(command -v rocm-smi) || { echo 'rocm-smi not found' >&2; exit 127; }; "
         "if sudo -n true 2>/dev/null; then RSMI=\"sudo -n $RSMI\"; fi; "
         "while :; do "

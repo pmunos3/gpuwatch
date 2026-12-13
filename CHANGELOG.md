@@ -13,6 +13,15 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.16.1 — 2026-12-13
+
+- Fix stack-overflow SIGSEGV in the NVIDIA, Intel and AMD probe
+  shells on shutdown. The trap handler now disarms itself before
+  running `kill 0`, so the shell's own SIGTERM can't re-enter the
+  handler. ~20 bash SEGVs (`SIGSEGV` with `si_code=SI_KERNEL`,
+  stack guard page) traced to this pattern on 2026-12-13 across
+  the probe loops.
+
 ## 0.16.0 — 2026-12-13
 
 - **AMD compute-process list.** The AMD streaming command now also
