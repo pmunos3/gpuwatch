@@ -13,6 +13,17 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.5 — 2026-12-13
+
+- Fix tray persistence: the app now stays running after the main
+  window is closed via the X button, so the tray icon stays live
+  and "Show window" / tray-icon click actually works. Qt's default
+  of quitting on the last-window-closed event was taking the whole
+  app down and leaving nothing for the tray to reach. Set
+  `QGuiApplication::setQuitOnLastWindowClosed(false)` so the tray
+  owns the app lifetime; the window hides, the tray stays, Show
+  Window lifts it back (with the 0.17.4 Wayland show helper).
+
 ## 0.17.4 — 2026-12-13
 
 - Fix the tray menu's "Show window" (and the tray-icon
