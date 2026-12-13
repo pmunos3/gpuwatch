@@ -13,6 +13,34 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.11.0 — 2026-12-13
+
+- Per-GPU sparkline strip. Each card draws a rolling 60-second chart of
+  temperature, utilization, and power alongside the current value, so
+  ramps and spikes are visible at a glance. History is per UUID so a
+  card's trend survives a host going offline and coming back.
+- Expandable process view. Each card knows which processes are running
+  on its GPU (via `nvidia-smi --query-compute-apps`), shown as a
+  `▶ N process(es)` row that clicks open to reveal PID, name, and GPU
+  memory used. Hidden entirely when a card has no running compute apps.
+  Expansion state is keyed by UUID and persists across polls.
+- Streaming nvidia-smi. Each source now runs one persistent
+  `nvidia-smi --query-gpu=... -lms 1000` for metrics (no per-second
+  fork) alongside a slow 3-second loop for compute-apps, interleaved
+  through a single shell with per-line `G|` / `P|` prefixes. For
+  remote hosts, that whole stream rides one persistent SSH session
+  (no handshake per poll). ControlMaster, ServerAlive heartbeats, a
+  10-second data-silence watchdog, and exponential backoff restart
+  keep the stream alive across network blips.
+- CLI modes:
+  - `gpuwatch --oneshot` prints a one-line-per-GPU pipe-delimited
+    snapshot of local cards and exits — useful for shell scripts.
+  - `gpuwatch --oneshot --json` emits the same snapshot as JSON.
+  - `gpuwatch --quiet` runs without the main window; tray and alerts
+    only.
+- Four new test cases cover compute-apps parsing, history
+  accumulation, and the `kHistorySize` trim — suite is at 28 cases.
+
 ## 0.10.0 — 2026-12-13
 
 - Remote hosts. Add any SSH target — alias from `~/.ssh/config`, bare

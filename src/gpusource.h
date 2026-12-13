@@ -29,9 +29,10 @@ public:
     QString lastError() const { return m_lastError; }
     qint64 lastUpdatedMs() const { return m_lastUpdatedMs; }
 
-    // Local nvidia-smi.
+    // Local nvidia-smi — bundles the GPU query and the compute-apps query in
+    // one `sh -c` so processes land in the same poll as metrics.
     void configureLocal(const QStringList &queryArgs);
-    // `ssh -o BatchMode=yes -o ConnectTimeout=5 <alias> nvidia-smi <query>`.
+    // `ssh ... nvidia-smi <query>; nvidia-smi --query-compute-apps=...`.
     void configureSsh(const QString &alias, const QStringList &queryArgs);
     // Direct override, used by the test suite.
     void setCommand(const QString &program, const QStringList &args);
@@ -41,15 +42,22 @@ public:
 
     void start();
     void stop();
-    void refreshNow();
+    void refreshNow();  // no-op in streaming mode, kept so the UI can call it
 
 signals:
     void rowsChanged();
     void statusChanged();
 
 private:
-    void poll();
+    void startProcess();
+    void onReadyRead();
+    void processLine(const QByteArray &line);
+    void flushGpuIteration();
+    void flushProcIteration();
+    void processBatch(const QString &gpuPart, const QString &procPart);  // one-shot fallback
+    void emitWithProcs(QVariantList rows);
     void onFinished(int code, QProcess::ExitStatus status);
+    void onWatchdog();
     void setStatus(Status s);
 
     QString m_id;
@@ -58,10 +66,24 @@ private:
     QString m_sshAlias;
     QString m_program;
     QStringList m_args;
-    QTimer m_timer;
+    QTimer m_watchdog;     // restart if no data arrives within the window
+    QTimer m_restartTimer;  // backoff delay between restarts
     QProcess m_process;
+    QByteArray m_buffer;   // raw stdout waiting for a newline split
+    QByteArray m_rawAccum;  // kept for the one-shot untagged fallback
+    // Streamed-mode accumulators. The source feeds two tagged streams
+    // (G| for metrics, P| for processes); we buffer rows between iteration
+    // boundaries detected by the `index` field resetting to 0 (GPUs) or by
+    // the `===END===` sentinel the shell loop prints (processes).
+    QString m_gpuHeader;
+    QStringList m_gpuRowBuffer;
+    QString m_procHeader;
+    QStringList m_procRowBuffer;
+    QVariantList m_lastProcs;
     QVariantList m_rows;
     Status m_status = Pending;
     QString m_lastError;
     qint64 m_lastUpdatedMs = 0;
+    int m_consecutiveFailures = 0;
+    bool m_stopping = false;
 };

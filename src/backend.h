@@ -43,6 +43,10 @@ public:
 
     static constexpr double kDefaultThreshold = 80.0;
     static constexpr double kHysteresis = 3.0;
+    // How many samples to keep for the per-GPU sparkline. One per second, so
+    // 60 covers the last minute — enough to see a ramp or a spike without
+    // blowing up the row with chart pixels.
+    static constexpr int kHistorySize = 60;
 
     // Tests inject a fake nvidia-smi — routed to the local source.
     void setCommand(const QString &program, const QStringList &args);
@@ -61,6 +65,7 @@ public:
     QVariantList hosts() const;  // [{id, kind: "local"|"ssh", alias, displayName, status, lastSeenMs, error}]
 
     static QVariantList parseCsv(const QString &csv, QString *error = nullptr);
+    static QVariantList parseComputeApps(const QString &csv);
 
     // Default args used for every source. The caller (tests) can override via
     // setCommand; sources built from config use these.
@@ -96,4 +101,12 @@ private:
     QString m_configPath;
     QHash<QString, double> m_thresholds;
     QSet<QString> m_alertingUuids;
+
+    // Per-UUID rolling samples for the sparkline.
+    struct History {
+        QList<double> temps;
+        QList<double> utils;
+        QList<double> powers;
+    };
+    QHash<QString, History> m_history;
 };

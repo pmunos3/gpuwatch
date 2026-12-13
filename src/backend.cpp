@@ -27,6 +27,26 @@ QStringList Backend::defaultQueryArgs() {
     };
 }
 
+QVariantList Backend::parseComputeApps(const QString &csv) {
+    // Expected schema: gpu_uuid, pid, process_name, used_memory_mib
+    // nvidia-smi with no running GPU processes prints just the header and
+    // an empty body; both cases yield an empty list here.
+    QVariantList rows;
+    const QStringList lines = csv.split('\n', Qt::SkipEmptyParts);
+    for (int i = 1; i < lines.size(); ++i) {
+        const QStringList fields = lines[i].split(',');
+        if (fields.size() < 4)
+            continue;
+        QVariantMap row;
+        row["uuid"] = fields[0].trimmed();
+        row["pid"] = fields[1].trimmed();
+        row["name"] = fields[2].trimmed();
+        row["memoryUsed"] = fields[3].trimmed();  // keeps the "123 MiB" string
+        rows.append(row);
+    }
+    return rows;
+}
+
 Backend::Backend(QObject *parent) : QObject(parent) {
     // The local source is always present and always first. Extra SSH sources
     // get appended from config.json in loadConfig().
@@ -173,6 +193,34 @@ void Backend::aggregate() {
             // and reachability so the section delegate can render a header.
             row["hostStatus"] = statusStr;
             row["hostLastSeenMs"] = src->lastUpdatedMs();
+
+            // Append this sample to the rolling history and attach the
+            // sparkline series — only when the source is live, so an
+            // offline host's last-known row doesn't bleed into the chart.
+            if (status == GpuSource::Ok) {
+                const QString uuid = row.value("uuid").toString();
+                if (!uuid.isEmpty()) {
+                    History &h = m_history[uuid];
+                    h.temps.append(row.value("tempCelsius").toDouble());
+                    h.utils.append(row.value("utilGpuPct").toDouble());
+                    // power.draw comes as "123.45 W" — strip to double.
+                    const QString pStr = row.value("power").toString();
+                    h.powers.append(pStr.split(' ').value(0).toDouble());
+                    while (h.temps.size() > kHistorySize) h.temps.removeFirst();
+                    while (h.utils.size() > kHistorySize) h.utils.removeFirst();
+                    while (h.powers.size() > kHistorySize) h.powers.removeFirst();
+                }
+            }
+            const QString uuid = row.value("uuid").toString();
+            const History &h = m_history.value(uuid);
+            QVariantList tempHist, utilHist, powerHist;
+            for (double t : h.temps)  tempHist.append(t);
+            for (double u : h.utils)  utilHist.append(u);
+            for (double p : h.powers) powerHist.append(p);
+            row["tempHistory"]  = tempHist;
+            row["utilHistory"]  = utilHist;
+            row["powerHistory"] = powerHist;
+
             m_gpus.append(row);
         }
     }

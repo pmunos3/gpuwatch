@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="CardIcon.qml">CardIcon.qml</file>
+        <file alias="Sparkline.qml">Sparkline.qml</file>
         <file alias="Tray.qml">Tray.qml</file>
         <file alias="gpuwatch.svg">../share/gpuwatch.svg</file>
         <file alias="gpuwatch-alert.svg">../share/gpuwatch-alert.svg</file>

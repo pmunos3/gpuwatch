@@ -22,6 +22,18 @@ ApplicationWindow {
     readonly property color subtleFg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.70)
     readonly property color alertColor: theme.colors.red !== undefined ? theme.colors.red : "#E54B4B"
 
+    // Process-view expansion lives here instead of on the ListView delegate,
+    // because the delegate is rebuilt every poll when backend.gpus changes
+    // identity — the previous in-delegate flag flashed and reset. Keyed by
+    // GPU UUID so cards keep their state across re-renders and hosts.
+    property var expandedUuids: ({})
+    function toggleExpanded(uuid) {
+        if (!uuid) return
+        const next = Object.assign({}, expandedUuids)
+        if (next[uuid]) delete next[uuid]; else next[uuid] = true
+        expandedUuids = next
+    }
+
     // nvidia-smi returns [N/A] for fields a card doesn't expose (power on
     // the T400, serial on consumer cards). Render those as a translated
     // "Not Reported" everywhere instead of propagating the raw sentinel.
@@ -166,9 +178,15 @@ ApplicationWindow {
                 }
 
                 delegate: Item {
+                    id: cardItem
                     required property var modelData
                     width: ListView.view.width
                     height: card.implicitHeight
+                    // Expansion state lives on the window keyed by UUID, so
+                    // polling cycles (which replace the model list) don't
+                    // collapse a card the user just opened.
+                    readonly property bool processesExpanded:
+                        win.expandedUuids[modelData.uuid] === true
 
                     Rectangle {
                         id: card
@@ -307,6 +325,107 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                     font.family: "monospace"
                                     color: win.subtleFg
+                                }
+                            }
+
+                            // 60-second sparkline strip: temp, util, power.
+                            // Hidden on brand-new cards (no history yet) so
+                            // we don't paint three flat lines on first poll.
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 18
+                                visible: modelData.tempHistory !== undefined
+                                         && modelData.tempHistory.length > 1
+
+                                Sparkline {
+                                    label: qsTr("Temp")
+                                    unit: "°C"
+                                    series: modelData.tempHistory
+                                    strokeColor: modelData.tempAlert ? win.alertColor : theme.accent
+                                    minHint: 20
+                                    maxHint: Math.max(85, modelData.threshold + 5)
+                                }
+                                Sparkline {
+                                    label: qsTr("Util")
+                                    unit: "%"
+                                    series: modelData.utilHistory
+                                    strokeColor: theme.accent
+                                    minHint: 0
+                                    maxHint: 100
+                                }
+                                Sparkline {
+                                    label: qsTr("Power")
+                                    unit: "W"
+                                    series: modelData.powerHistory
+                                    strokeColor: theme.accent
+                                    minHint: 0
+                                    maxHint: -1  // auto-fit
+                                }
+                            }
+
+                            // Expandable process list. Hidden entirely when
+                            // the card reports zero running compute apps so
+                            // the row stays compact for most people.
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                visible: modelData.processes !== undefined
+                                         && modelData.processes.length > 0
+                                Label {
+                                    text: cardItem.processesExpanded ? "▼" : "▶"
+                                    color: win.subtleFg
+                                    font.pixelSize: 11
+                                }
+                                Label {
+                                    text: qsTr("%1 process(es)").arg(
+                                        modelData.processes ? modelData.processes.length : 0)
+                                    font.pixelSize: 12
+                                    color: win.subtleFg
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.toggleExpanded(modelData.uuid)
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                visible: cardItem.processesExpanded
+                                         && modelData.processes !== undefined
+                                         && modelData.processes.length > 0
+
+                                Repeater {
+                                    model: modelData.processes
+                                    delegate: RowLayout {
+                                        required property var modelData
+                                        spacing: 10
+                                        Layout.fillWidth: true
+
+                                        Label {
+                                            text: modelData.pid
+                                            font.family: "monospace"
+                                            font.pixelSize: 11
+                                            color: win.subtleFg
+                                            Layout.preferredWidth: 60
+                                        }
+                                        Label {
+                                            text: modelData.name
+                                            font.pixelSize: 11
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            text: modelData.memoryUsed
+                                            font.family: "monospace"
+                                            font.pixelSize: 11
+                                            color: win.subtleFg
+                                            Layout.preferredWidth: 90
+                                            horizontalAlignment: Text.AlignRight
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -1,7 +1,11 @@
 // gpuwatch — a live nvidia-smi window, refreshing once a second.
 
+#include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeySequence>
 #include <QProcess>
 #include <QQmlApplicationEngine>
@@ -9,6 +13,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include <QTextStream>
 #include <QTimer>
 #include <QUrl>
 
@@ -24,12 +29,96 @@ void playAlertSound() {
     if (!QProcess::startDetached("canberra-gtk-play", {"-i", "dialog-warning"}))
         QProcess::startDetached("paplay", {"/usr/share/sounds/freedesktop/stereo/bell.oga"});
 }
+
+// One sync nvidia-smi call, parsed. Used by --oneshot and --json so the
+// scripting path doesn't need a window or an event loop.
+QVariantList oneshotLocalPoll(QString *errorOut) {
+    QProcess p;
+    p.start("nvidia-smi", Backend::defaultQueryArgs());
+    if (!p.waitForFinished(10000)) {
+        if (errorOut) *errorOut = QObject::tr("nvidia-smi timed out");
+        return {};
+    }
+    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+        if (errorOut) *errorOut = QString::fromUtf8(p.readAllStandardError()).trimmed();
+        return {};
+    }
+    QString parseError;
+    QVariantList rows = Backend::parseCsv(QString::fromUtf8(p.readAllStandardOutput()), &parseError);
+    if (!parseError.isEmpty() && errorOut) *errorOut = parseError;
+    return rows;
+}
+
+// Compact "watch-like" one-line-per-GPU print. CSV-ish so a shell can split
+// on `|` without escaping surprises.
+int runOneshot(bool asJson) {
+    QString err;
+    const QVariantList rows = oneshotLocalPoll(&err);
+    QTextStream out(stdout);
+    if (!err.isEmpty()) {
+        QTextStream(stderr) << "gpuwatch: " << err << "\n";
+        return 2;
+    }
+    if (asJson) {
+        QJsonArray arr;
+        for (const QVariant &v : rows) {
+            const QVariantMap m = v.toMap();
+            QJsonObject obj;
+            for (auto it = m.constBegin(); it != m.constEnd(); ++it)
+                obj.insert(it.key(), QJsonValue::fromVariant(it.value()));
+            arr.append(obj);
+        }
+        out << QJsonDocument(arr).toJson(QJsonDocument::Compact) << "\n";
+    } else {
+        // idx | name | temp°C | power W | mem used/total MiB | util %
+        for (const QVariant &v : rows) {
+            const QVariantMap m = v.toMap();
+            out << m.value("index").toString() << " | "
+                << m.value("name").toString() << " | "
+                << m.value("temperature").toString() << "°C | "
+                << m.value("power").toString() << " | "
+                << m.value("memoryUsed").toString() << "/" << m.value("memoryTotal").toString() << " | "
+                << m.value("utilGpu").toString() << "\n";
+        }
+    }
+    return 0;
+}
 } // namespace
 
 int main(int argc, char *argv[]) {
+    // Parse command line before creating QGuiApplication, so --oneshot / --json
+    // don't need a display. QCoreApplication handles the parser and headless
+    // modes; only interactive mode upgrades to QGuiApplication.
+    QCoreApplication::setApplicationName("gpuwatch");
+    QCoreApplication::setApplicationVersion("0.11.0");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    QCommandLineOption oneshotOpt("oneshot",
+        QObject::tr("Print one snapshot of local GPUs as pipe-delimited lines and exit."));
+    QCommandLineOption jsonOpt("json",
+        QObject::tr("With --oneshot, emit JSON instead of pipe-delimited lines."));
+    QCommandLineOption quietOpt("quiet",
+        QObject::tr("Run without the main window; keep the tray and alerts."));
+    parser.addOption(oneshotOpt);
+    parser.addOption(jsonOpt);
+    parser.addOption(quietOpt);
+    // Parse against argv manually, since no QCoreApplication exists yet.
+    QStringList args;
+    for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
+    parser.process(args);
+
+    if (parser.isSet(oneshotOpt)) {
+        QCoreApplication coreApp(argc, argv);
+        return runOneshot(parser.isSet(jsonOpt));
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.10.0");
+    app.setApplicationVersion("0.11.0");
+    const bool quiet = parser.isSet(quietOpt);
 
     // Matches the window to gpuwatch.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -57,23 +146,33 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    engine.load(QUrl("qrc:/Main.qml"));
-    if (engine.rootObjects().isEmpty())
-        return 1;
+    // --quiet mode runs the tray + alerts only, with no window. Skip loading
+    // Main.qml and go straight to the tray tree; a left-click on the tray
+    // can still open the window on demand via a future enhancement.
+    if (!quiet) {
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return 1;
+    }
 
     // The tray lives in its own QML tree so the window test can load Main.qml
     // alone, without a System Tray host. It needs the window handle to show
-    // and hide, so expose it as a context property before loading.
-    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
-        engine.rootContext()->setContextProperty("mainWindow", window);
-        engine.load(QUrl("qrc:/Tray.qml"));
+    // and hide, so expose it as a context property before loading. In --quiet
+    // mode there's no window; expose a null and let Tray.qml handle it.
+    if (!quiet && !engine.rootObjects().isEmpty()) {
+        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+            engine.rootContext()->setContextProperty("mainWindow", window);
+        }
+    } else if (quiet) {
+        engine.rootContext()->setContextProperty("mainWindow", QVariant());
     }
+    engine.load(QUrl("qrc:/Tray.qml"));
 
     // Tray.qml's root is SystemTrayIcon, which has no child slot for a
     // Connections, so Backend::alertTriggered is wired to its showMessage
-    // here. engine.rootObjects()[1] is the tray, when Tray.qml loaded.
-    if (engine.rootObjects().size() > 1) {
-        QObject *tray = engine.rootObjects().at(1);
+    // here. The tray is the last loaded root.
+    if (!engine.rootObjects().isEmpty()) {
+        QObject *tray = engine.rootObjects().last();
         QObject::connect(&backend, &Backend::alertTriggered, tray,
             [tray](const QString &, const QString &name, double celsius, double threshold) {
                 QMetaObject::invokeMethod(tray, "showMessage",

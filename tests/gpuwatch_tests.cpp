@@ -294,6 +294,94 @@ private slots:
         qputenv("PATH", origPath);
     }
 
+    void parsesComputeAppsCsv() {
+        // Compute-apps CSV: gpu_uuid, pid, process_name, used_memory.
+        const QString csv =
+            "gpu_uuid, pid, process_name, used_memory [MiB]\n"
+            "GPU-AAA, 1234, ollama, 512 MiB\n"
+            "GPU-AAA, 5678, python, 256 MiB\n"
+            "GPU-BBB, 9012, gromacs, 10240 MiB\n";
+        const QVariantList rows = Backend::parseComputeApps(csv);
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows.first().toMap().value("uuid").toString(), QString("GPU-AAA"));
+        QCOMPARE(rows.first().toMap().value("pid").toString(), QString("1234"));
+        QCOMPARE(rows.first().toMap().value("name").toString(), QString("ollama"));
+        QCOMPARE(rows.first().toMap().value("memoryUsed").toString(), QString("512 MiB"));
+        // Last row's UUID differs from first so Backend can group correctly.
+        QCOMPARE(rows.last().toMap().value("uuid").toString(), QString("GPU-BBB"));
+    }
+
+    void computeAppsEmptyMeansNoProcesses() {
+        QCOMPARE(Backend::parseComputeApps("gpu_uuid, pid, process_name, used_memory\n").size(), 0);
+        QCOMPARE(Backend::parseComputeApps(QString()).size(), 0);
+    }
+
+    void accumulatesHistoryAcrossPolls() {
+        // Walk a fake GPU through several temperatures and confirm the
+        // sparkline series grows each poll (up to kHistorySize).
+        QTemporaryDir dir;
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+
+        const QString temp = dir.filePath("temp");
+        QVERIFY(write(temp, "50"));
+        const QString script = dir.filePath("fake-smi");
+        QVERIFY(write(script, QByteArray(
+            "#!/bin/bash\n"
+            "t=$(cat " + temp.toUtf8() + ")\n"
+            "cat <<CSV\n"
+            "index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB],"
+            " memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%],"
+            " uuid, serial, fan.speed [%], pci.bus_id\n"
+            "0, Hist GPU, $t, 100 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 50 %,"
+            " GPU-HIST, [N/A], 50 %, 00000000:01:00.0\n"
+            "CSV\n")));
+        QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        backend.setCommand(script, {});
+
+        // Walk temp through a few values, one poll each.
+        backend.refreshNow();
+        QTRY_COMPARE(backend.gpus().size(), 1);
+        for (int t : {51, 52, 53, 54}) {
+            QVERIFY(write(temp, QByteArray::number(t)));
+            backend.refreshNow();
+            QTest::qWait(60);
+        }
+        const QVariantList hist = backend.gpus().first().toMap().value("tempHistory").toList();
+        QVERIFY2(hist.size() >= 4,
+            qPrintable(QString("expected history to grow, got %1 samples").arg(hist.size())));
+        // Newest sample sits at the end of the series.
+        QCOMPARE(hist.last().toDouble(), 54.0);
+    }
+
+    void historyTrimsAtKHistorySize() {
+        // Push more samples than kHistorySize and confirm the series tops out
+        // at that length (oldest samples drop off the front).
+        QTemporaryDir dir;
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+
+        const QString script = dir.filePath("fake-smi");
+        QVERIFY(write(script, QByteArray(
+            "#!/bin/bash\n"
+            "cat <<'CSV'\n"
+            "index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB],"
+            " memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%],"
+            " uuid, serial, fan.speed [%], pci.bus_id\n"
+            "0, Trim GPU, 42, 100 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 50 %,"
+            " GPU-TRIM, [N/A], 50 %, 00000000:01:00.0\n"
+            "CSV\n")));
+        QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        backend.setCommand(script, {});
+
+        for (int i = 0; i < Backend::kHistorySize + 5; ++i) {
+            backend.refreshNow();
+            QTest::qWait(10);
+        }
+        const QVariantList hist = backend.gpus().first().toMap().value("tempHistory").toList();
+        QCOMPARE(hist.size(), Backend::kHistorySize);
+    }
+
     void reportsEmptyOutputAsError() {
         QString error;
         Backend::parseCsv(QString(), &error);
