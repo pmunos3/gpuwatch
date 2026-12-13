@@ -831,6 +831,12 @@ void Backend::renameHost(const QString &id, const QString &displayName) {
     }
 }
 
+void Backend::setPrometheusConfig(quint16 port, const QString &listen) {
+    m_prometheusPort = port;
+    m_prometheusListen = listen.isEmpty() ? QStringLiteral("127.0.0.1") : listen;
+    saveConfig();
+}
+
 void Backend::loadConfig() {
     if (m_configPath.isEmpty()) {
         const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
@@ -841,6 +847,15 @@ void Backend::loadConfig() {
         return;
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
     const QJsonObject root = doc.object();
+
+    // Prometheus block is optional; absent fields keep the current
+    // defaults (0 port = disabled, 127.0.0.1 listen).
+    const QJsonObject prom = root.value("prometheus").toObject();
+    if (prom.contains("port"))
+        m_prometheusPort = static_cast<quint16>(
+            std::clamp(prom.value("port").toInt(0), 0, 65535));
+    if (prom.contains("listen"))
+        m_prometheusListen = prom.value("listen").toString();
 
     const QJsonObject thresholds = root.value("thresholds").toObject();
     m_thresholds.clear();
@@ -896,6 +911,10 @@ void Backend::saveConfig() {
     for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it)
         thresholds.insert(it.key(), it.value());
 
+    QJsonObject prom;
+    prom.insert("port", int(m_prometheusPort));
+    prom.insert("listen", m_prometheusListen);
+
     // Gather sources per alias: one host entry carries every vendor
     // detected for that alias, not one entry per source.
     QHash<QString, QJsonObject> perHost;
@@ -924,6 +943,7 @@ void Backend::saveConfig() {
     QJsonObject root;
     root.insert("thresholds", thresholds);
     root.insert("hosts", hosts);
+    root.insert("prometheus", prom);
     QFile f(m_configPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return;

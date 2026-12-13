@@ -4,6 +4,12 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QCoreApplication>
+#include <QDeadlineTimer>
+#include <QEventLoop>
+#include <QTcpSocket>
+
+#include "prometheus.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -480,6 +486,96 @@ private slots:
         QCOMPARE(c1.value("tempCelsius").toDouble(), 0.0);
         QCOMPARE(c1.value("power").toString(), QString("28.50 W"));
         QCOMPARE(c1.value("uuid").toString(), QString("0x5f1b8c0c6dc07dc0"));
+    }
+
+    void prometheusExporterRendersScrape() {
+        // Preseed a Backend with a fake nvidia-smi and a fake Intel iGPU
+        // source via GPUWATCH_FORCE_VENDORS=nvidia, then scrape via the
+        // public renderMetrics() and confirm the standard HELP/TYPE
+        // header and one labeled line per metric per card show up.
+        QTemporaryDir dir;
+        const QString fakeSmi = dir.filePath("nvidia-smi");
+        QVERIFY(write(fakeSmi, QByteArray(
+            "#!/bin/bash\n"
+            "echo 'G|index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB], memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%], uuid, serial, fan.speed [%], pci.bus_id'\n"
+            "echo 'G|0, Test Card, 55, 120 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 42 %, GPU-SCRAPE-1, [N/A], 40 %, 00000000:04:00.0'\n"
+            "echo 'P|gpu_uuid, pid, process_name, used_memory [MiB]'\n")));
+        QFile::setPermissions(fakeSmi, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+        backend.setCommand(fakeSmi, {});
+        backend.refreshNow();
+        QTRY_VERIFY_WITH_TIMEOUT(backend.gpus().size() >= 1, 3000);
+
+        PrometheusServer prom(&backend);
+        const QByteArray body = prom.renderMetrics();
+
+        QVERIFY(body.contains("# HELP gpuwatch_temperature_celsius"));
+        QVERIFY(body.contains("# TYPE gpuwatch_temperature_celsius gauge"));
+        // Label order is host, vendor, index, name, uuid. One line per card.
+        QVERIFY(body.contains("gpuwatch_temperature_celsius{host=\"local\",vendor=\"nvidia\",index=\"0\",name=\"Test Card\",uuid=\"GPU-SCRAPE-1\"} 55"));
+        QVERIFY(body.contains("gpuwatch_power_watts{host=\"local\",vendor=\"nvidia\",index=\"0\",name=\"Test Card\",uuid=\"GPU-SCRAPE-1\"} 120"));
+        QVERIFY(body.contains("gpuwatch_utilization_percent{host=\"local\",vendor=\"nvidia\",index=\"0\",name=\"Test Card\",uuid=\"GPU-SCRAPE-1\"} 42"));
+        // 8192 MiB * 1024 * 1024 = 8589934592 bytes total
+        QVERIFY(body.contains("gpuwatch_memory_total_bytes{host=\"local\",vendor=\"nvidia\",index=\"0\",name=\"Test Card\",uuid=\"GPU-SCRAPE-1\"} 8589934592"));
+        // 1092 MiB used = 1145044992
+        QVERIFY(body.contains("gpuwatch_memory_used_bytes{host=\"local\",vendor=\"nvidia\",index=\"0\",name=\"Test Card\",uuid=\"GPU-SCRAPE-1\"} 1145044992"));
+        QVERIFY(body.contains("gpuwatch_fan_percent{host=\"local\",vendor=\"nvidia\",index=\"0\",name=\"Test Card\",uuid=\"GPU-SCRAPE-1\"} 40"));
+    }
+
+    void prometheusExporterServesOverHttp() {
+        // Full round trip over a loopback socket: start the server on an
+        // ephemeral port (passing 0), connect, send a plain HTTP/1.1 GET,
+        // check the response line and body. No external HTTP client, just
+        // a QTcpSocket — keeps the test suite self-contained.
+        QTemporaryDir dir;
+        const QString fakeSmi = dir.filePath("nvidia-smi");
+        QVERIFY(write(fakeSmi, QByteArray(
+            "#!/bin/bash\n"
+            "echo 'G|index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB], memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%], uuid, serial, fan.speed [%], pci.bus_id'\n"
+            "echo 'G|0, HTTP Card, 60, 80 W, 4096 MiB, 100 MiB, 3000 MiB, 996 MiB, 5 %, 10 %, GPU-HTTP-1, [N/A], 30 %, 00000000:04:00.0'\n"
+            "echo 'P|gpu_uuid, pid, process_name, used_memory [MiB]'\n")));
+        QFile::setPermissions(fakeSmi, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+        backend.setCommand(fakeSmi, {});
+        backend.refreshNow();
+        QTRY_VERIFY_WITH_TIMEOUT(backend.gpus().size() >= 1, 3000);
+
+        PrometheusServer prom(&backend);
+        QVERIFY(prom.start("127.0.0.1", 0));
+        const quint16 port = prom.port();
+        QVERIFY(port > 0);
+
+        QTcpSocket sock;
+        sock.connectToHost("127.0.0.1", port);
+        QVERIFY(sock.waitForConnected(1000));
+        sock.write("GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        sock.flush();
+        QByteArray resp;
+        // The server runs its newConnection handling in the Qt event
+        // loop; waitForReadyRead on the client socket pumps I/O but not
+        // signal dispatch, so pair it with processEvents until we see
+        // either the status line or a disconnect.
+        QDeadlineTimer deadline(3000);
+        while (!deadline.hasExpired()) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            if (sock.bytesAvailable() > 0)
+                resp.append(sock.readAll());
+            if (resp.contains("\r\n\r\n") &&
+                resp.size() > resp.indexOf("\r\n\r\n") + 100)
+                break;
+            if (sock.state() == QAbstractSocket::UnconnectedState)
+                break;
+            sock.waitForReadyRead(20);
+        }
+
+        QVERIFY(resp.startsWith("HTTP/1.1 200 OK"));
+        QVERIFY(resp.contains("Content-Type: text/plain"));
+        QVERIFY(resp.contains("gpuwatch_temperature_celsius"));
+        QVERIFY(resp.contains("uuid=\"GPU-HTTP-1\""));
     }
 
     void rocmSmiRejectsGarbage() {

@@ -1,6 +1,9 @@
 // gpuwatch — a live nvidia-smi window, refreshing once a second.
 
 #include <QCommandLineParser>
+#include <memory>
+
+#include "prometheus.h"
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonArray>
@@ -90,7 +93,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QGuiApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.14.0");
+    QCoreApplication::setApplicationVersion("0.15.0");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -102,9 +105,23 @@ int main(int argc, char *argv[]) {
         QObject::tr("With --oneshot, emit JSON instead of pipe-delimited lines."));
     QCommandLineOption quietOpt("quiet",
         QObject::tr("Run without the main window; keep the tray and alerts."));
+    // Off by default: 0 means do not start the exporter. Localhost-only
+    // listen; the exporter has no auth, and a world-exposed metrics port
+    // leaks which GPUs you own and how hard they're working.
+    QCommandLineOption promPortOpt("prometheus-port",
+        QObject::tr("Expose a Prometheus-compatible /metrics endpoint on "
+                    "127.0.0.1:<port>. 0 (default) means disabled."),
+        "port", "0");
+    QCommandLineOption promListenOpt("prometheus-listen",
+        QObject::tr("Bind address for --prometheus-port. Default 127.0.0.1. "
+                    "Use 'any' to listen on every interface (no auth — "
+                    "only safe behind a firewall or reverse proxy)."),
+        "address", "127.0.0.1");
     parser.addOption(oneshotOpt);
     parser.addOption(jsonOpt);
     parser.addOption(quietOpt);
+    parser.addOption(promPortOpt);
+    parser.addOption(promListenOpt);
     // Parse against argv manually, since no QCoreApplication exists yet.
     QStringList args;
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
@@ -117,7 +134,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.14.0");
+    app.setApplicationVersion("0.15.0");
     const bool quiet = parser.isSet(quietOpt);
 
     // Matches the window to gpuwatch.desktop, so the compositor (Wayland app_id)
@@ -135,6 +152,34 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+
+    // Prometheus exporter — optional, off by default. The port/listen
+    // come from config.json; a CLI flag overrides and the override is
+    // persisted so `--prometheus-port 9877` once is enough.
+    quint16 promPort = backend.prometheusPort();
+    QString promListen = backend.prometheusListen();
+    bool promOverride = false;
+    if (parser.isSet(promPortOpt)) {
+        promPort = parser.value(promPortOpt).toUShort();
+        promOverride = true;
+    }
+    if (parser.isSet(promListenOpt)) {
+        promListen = parser.value(promListenOpt);
+        promOverride = true;
+    }
+    if (promOverride)
+        backend.setPrometheusConfig(promPort, promListen);
+
+    std::unique_ptr<PrometheusServer> promServer;
+    if (promPort > 0) {
+        promServer = std::make_unique<PrometheusServer>(&backend);
+        if (promServer->start(promListen, promPort)) {
+            qInfo("gpuwatch: prometheus /metrics on http://%s:%u",
+                  qUtf8Printable(promServer->listen()), promServer->port());
+        } else {
+            promServer.reset();
+        }
+    }
     // An audible ping on every fresh crossing; the tray fires a desktop
     // notification in parallel, and the window turns the card red.
     QObject::connect(&backend, &Backend::alertTriggered, &app,

@@ -84,6 +84,13 @@ public:
     // list on a machine with none of them.
     static QList<GpuSource::Vendor> detectLocalVendors();
 
+    // Prometheus exporter settings persisted in config.json. 0 port means
+    // disabled. loadConfig/saveConfig round-trip these; the CLI flags in
+    // main.cpp read them for their default and persist any override.
+    quint16 prometheusPort() const { return m_prometheusPort; }
+    QString prometheusListen() const { return m_prometheusListen; }
+    void setPrometheusConfig(quint16 port, const QString &listen);
+
 signals:
     void gpusChanged();
     void errorChanged();
@@ -123,6 +130,10 @@ private:
 
     QString m_configPath;
     QHash<QString, double> m_thresholds;
+    // Prometheus settings. loadConfig overwrites these from disk; main.cpp
+    // reads them to decide whether to spin up PrometheusServer.
+    quint16 m_prometheusPort = 0;
+    QString m_prometheusListen = QStringLiteral("127.0.0.1");
     QSet<QString> m_alertingUuids;
 
     // Per-UUID rolling samples for the sparkline.

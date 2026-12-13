@@ -13,6 +13,38 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.15.0 — 2026-12-13
+
+- Prometheus exporter. gpuwatch can now expose a text-format
+  `/metrics` endpoint for Prometheus / VictoriaMetrics / anything
+  that speaks the exposition format. Off by default; enable with
+  `--prometheus-port 9877` (or any port). `--prometheus-listen`
+  controls the bind address (default `127.0.0.1`; `any` for every
+  interface — only safe behind a firewall, the exporter has no
+  auth). The flag persists to `config.json`, so a one-time
+  `gpuwatch --quiet --prometheus-port 9877` is enough — the
+  systemd user unit from v0.12 will keep spinning it up on the
+  same port.
+- 6 metrics, same labels across all of them (`host`, `vendor`,
+  `index`, `name`, `uuid`):
+  `gpuwatch_temperature_celsius`, `gpuwatch_power_watts`,
+  `gpuwatch_utilization_percent`, `gpuwatch_memory_used_bytes`,
+  `gpuwatch_memory_total_bytes`, `gpuwatch_fan_percent`.
+  N/A fields are omitted (absent samples are better than fake
+  zeros in Prometheus — rate(x[5m]) stays honest).
+- No new Qt module dependency. The endpoint is a small
+  `QTcpServer` + plain HTTP/1.1 single-shot reply, so the AppImage
+  doesn't grow by Qt6HttpServer's weight. Each scrape reads
+  `Backend::gpus()` directly, so the data is as fresh as the last
+  poll with no extra buffering.
+- Daemon-friendly. The exporter runs in `--quiet` mode too, so
+  `gpuwatch --quiet --prometheus-port 9877` is a complete headless
+  metrics daemon. Pair with the v0.12 systemd user unit for an
+  auto-start setup.
+- 2 new test cases: direct `renderMetrics()` shape check (HELP/TYPE
+  headers, label order, byte conversion) and a loopback HTTP
+  round-trip over an ephemeral port. Suite is at 36 cases.
+
 ## 0.14.0 — 2026-12-13
 
 - SSH remote vendor probing. Adding an SSH host now runs a short

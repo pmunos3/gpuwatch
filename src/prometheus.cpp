@@ -1,0 +1,211 @@
+#include "prometheus.h"
+
+#include <QHostAddress>
+#include <QTcpSocket>
+#include <QTextStream>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtGlobal>
+
+#include "backend.h"
+
+namespace {
+// Escape a label value per the Prometheus exposition format: backslash,
+// double-quote and newline all get prefixed with a backslash. Nothing
+// else needs escaping.
+QString escapeLabel(const QString &raw) {
+    QString out;
+    out.reserve(raw.size() + 4);
+    for (QChar c : raw) {
+        if (c == '\\')       out.append("\\\\");
+        else if (c == '"')   out.append("\\\"");
+        else if (c == '\n')  out.append("\\n");
+        else                 out.append(c);
+    }
+    return out;
+}
+
+// Pull a numeric MiB value out of a row field. Rows store memory as
+// "1234 MiB"-shaped strings; the parsed MiB forms sit alongside in
+// `memoryTotalMiB`/`memoryUsedMiB`. Prefer the parsed form.
+double mibField(const QVariantMap &row, const QString &parsedKey, const QString &strKey) {
+    const double parsed = row.value(parsedKey).toDouble();
+    if (parsed > 0.0)
+        return parsed;
+    const QString s = row.value(strKey).toString();
+    if (s.isEmpty() || s.startsWith('['))
+        return 0.0;  // "[N/A]" sentinel
+    return s.split(' ').value(0).toDouble();
+}
+}  // namespace
+
+PrometheusServer::PrometheusServer(Backend *backend, QObject *parent)
+    : QObject(parent), m_backend(backend) {
+    connect(&m_server, &QTcpServer::newConnection,
+            this, &PrometheusServer::onNewConnection);
+}
+
+bool PrometheusServer::start(const QString &listen, quint16 port) {
+    m_listen = listen;
+    m_port = port;
+    QHostAddress addr;
+    if (!addr.setAddress(listen)) {
+        // Named addresses (localhost, "any") are accepted here too; fall
+        // back to loopback-only on anything we don't recognize so we never
+        // accidentally open the metrics port to the world.
+        if (listen.compare("any", Qt::CaseInsensitive) == 0)
+            addr = QHostAddress::Any;
+        else
+            addr = QHostAddress::LocalHost;
+    }
+    if (!m_server.listen(addr, port)) {
+        qWarning("gpuwatch: prometheus listen on %s:%u failed: %s",
+                 qUtf8Printable(listen), port,
+                 qUtf8Printable(m_server.errorString()));
+        return false;
+    }
+    m_port = m_server.serverPort();  // may differ from `port` if 0 was passed
+    return true;
+}
+
+void PrometheusServer::onNewConnection() {
+    while (auto *sock = m_server.nextPendingConnection()) {
+        // Wait briefly for the request headers. HTTP clients are expected
+        // to send the request immediately; a 250 ms cap keeps a slow or
+        // misbehaving client from pinning a socket forever.
+        if (!sock->waitForReadyRead(250)) {
+            sock->disconnectFromHost();
+            sock->deleteLater();
+            continue;
+        }
+        const QByteArray requestLine = sock->readLine();
+        // Drain the rest of the request without parsing — we don't care
+        // about headers, and leaving bytes unread hangs the close on some
+        // kernels.
+        while (sock->bytesAvailable() > 0 || sock->waitForReadyRead(10))
+            sock->readAll();
+
+        const QList<QByteArray> parts = requestLine.simplified().split(' ');
+        const QByteArray method = parts.value(0);
+        const QByteArray path = parts.value(1);
+
+        QByteArray body;
+        QByteArray status = "200 OK";
+        QByteArray contentType = "text/plain; version=0.0.4; charset=utf-8";
+
+        if (method != "GET") {
+            status = "405 Method Not Allowed";
+            body = "method not allowed\n";
+        } else if (path == "/metrics") {
+            body = renderMetrics();
+        } else if (path == "/" || path == "/healthz") {
+            body = "gpuwatch prometheus exporter\n";
+        } else {
+            status = "404 Not Found";
+            body = "not found\n";
+        }
+
+        QByteArray response;
+        response.append("HTTP/1.1 ");
+        response.append(status);
+        response.append("\r\n");
+        response.append("Content-Type: ").append(contentType).append("\r\n");
+        response.append("Content-Length: ")
+                .append(QByteArray::number(body.size())).append("\r\n");
+        response.append("Connection: close\r\n\r\n");
+        response.append(body);
+
+        sock->write(response);
+        sock->flush();
+        sock->disconnectFromHost();
+        connect(sock, &QTcpSocket::disconnected, sock, &QTcpSocket::deleteLater);
+    }
+}
+
+QByteArray PrometheusServer::renderMetrics() const {
+    // Named helpers keep the HELP/TYPE lines readable and avoid repetition
+    // for every metric. All metrics share the same label set.
+    struct Metric {
+        const char *name;
+        const char *help;
+        const char *kind;  // "gauge" for all of these
+        QString (*value)(const QVariantMap &row);
+    };
+    const Metric metrics[] = {
+        {"gpuwatch_temperature_celsius",
+         "GPU core temperature in degrees Celsius",
+         "gauge",
+         [](const QVariantMap &row) {
+             const double t = row.value("tempCelsius").toDouble();
+             return t > 0.0 ? QString::number(t, 'f', 2) : QString();
+         }},
+        {"gpuwatch_power_watts",
+         "Instantaneous GPU power draw in watts",
+         "gauge",
+         [](const QVariantMap &row) {
+             const QString p = row.value("power").toString();
+             if (p.isEmpty() || p.startsWith('[')) return QString();
+             return p.split(' ').value(0);
+         }},
+        {"gpuwatch_utilization_percent",
+         "GPU core utilization, 0 to 100",
+         "gauge",
+         [](const QVariantMap &row) {
+             return QString::number(row.value("utilGpuPct").toDouble(), 'f', 2);
+         }},
+        {"gpuwatch_memory_used_bytes",
+         "VRAM in use, in bytes",
+         "gauge",
+         [](const QVariantMap &row) {
+             const double mib = mibField(row, "memoryUsedMiB", "memoryUsed");
+             if (mib <= 0.0) return QString();
+             return QString::number(qint64(mib * 1024.0 * 1024.0));
+         }},
+        {"gpuwatch_memory_total_bytes",
+         "VRAM capacity, in bytes",
+         "gauge",
+         [](const QVariantMap &row) {
+             const double mib = mibField(row, "memoryTotalMiB", "memoryTotal");
+             if (mib <= 0.0) return QString();
+             return QString::number(qint64(mib * 1024.0 * 1024.0));
+         }},
+        {"gpuwatch_fan_percent",
+         "Fan duty cycle, 0 to 100; absent if the card has no fan sensor",
+         "gauge",
+         [](const QVariantMap &row) {
+             const QVariant v = row.value("fanPct");
+             bool ok = false;
+             const int fan = v.toInt(&ok);
+             if (!ok || fan < 0) return QString();
+             return QString::number(fan);
+         }},
+    };
+
+    QByteArray body;
+    body.reserve(4096);
+    const QVariantList rows = m_backend->gpus();
+    // Emit each metric block in turn: HELP + TYPE then one line per row.
+    // Grouping like this lines up with scrapers' preferred shape.
+    for (const Metric &m : metrics) {
+        body.append("# HELP ").append(m.name).append(' ').append(m.help).append('\n');
+        body.append("# TYPE ").append(m.name).append(' ').append(m.kind).append('\n');
+        for (const QVariant &v : rows) {
+            const QVariantMap row = v.toMap();
+            const QString value = m.value(row);
+            if (value.isEmpty())
+                continue;  // skip N/A fields — Prometheus prefers absent to 0
+            // Rows don't carry an explicit vendor label; the source's id
+            // ends with the vendor slug (`local:nvidia`, `ssh:llm0:intel`).
+            const QString hostId = row.value("hostId").toString();
+            const QString vendor = hostId.section(':', -1);
+            body.append(m.name);
+            body.append("{host=\"").append(escapeLabel(row.value("host").toString()).toUtf8()).append("\"");
+            body.append(",vendor=\"").append(escapeLabel(vendor).toUtf8()).append("\"");
+            body.append(",index=\"").append(QByteArray::number(row.value("index").toInt())).append("\"");
+            body.append(",name=\"").append(escapeLabel(row.value("name").toString()).toUtf8()).append("\"");
+            body.append(",uuid=\"").append(escapeLabel(row.value("uuid").toString()).toUtf8()).append("\"");
+            body.append("} ").append(value.toUtf8()).append('\n');
+        }
+    }
+    return body;
+}

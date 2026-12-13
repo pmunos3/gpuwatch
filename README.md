@@ -224,6 +224,61 @@ Either way, the window stays closed on login — the tray icon appears
 and alerts pop as desktop notifications. Open the window from the
 tray when you want to look at it.
 
+## Prometheus / Grafana
+
+gpuwatch can expose a `/metrics` endpoint for Prometheus,
+VictoriaMetrics, or anything that speaks the Prometheus text
+exposition format. The exporter is off by default — turn it on with
+`--prometheus-port`:
+
+```sh
+gpuwatch --quiet --prometheus-port 9877
+```
+
+`--quiet` runs the headless daemon without the window; the tray
+and alerts still work. The port and listen address persist to
+`config.json` on first use, so pairing with the `gpuwatch.service`
+user unit from the previous section is a one-time setup — you
+don't need to edit the unit or re-pass the flag:
+
+```sh
+gpuwatch --quiet --prometheus-port 9877    # once, writes to config
+systemctl --user restart gpuwatch.service  # picks up the setting
+```
+
+**Bind address.** Defaults to `127.0.0.1` for safety — the
+exporter has no authentication, so a world-exposed metrics port
+would leak which GPUs you own and how hard they're working. Pass
+`--prometheus-listen any` to listen on every interface (only safe
+behind a firewall or reverse proxy), or `--prometheus-listen
+10.0.0.5` for a specific one.
+
+**Metrics.** Six gauges with the same label set — `host`, `vendor`
+(`nvidia`/`intel`/`amd`), `index`, `name`, `uuid`:
+
+| Metric | Unit |
+|---|---|
+| `gpuwatch_temperature_celsius` | °C |
+| `gpuwatch_power_watts` | W |
+| `gpuwatch_utilization_percent` | 0 – 100 |
+| `gpuwatch_memory_used_bytes` | bytes |
+| `gpuwatch_memory_total_bytes` | bytes |
+| `gpuwatch_fan_percent` | 0 – 100 |
+
+N/A fields are omitted from the scrape (Intel iGPU has no
+temperature, AMD may report `N/A` on some sensors). Prometheus's
+`rate()` and alerting stay honest when a sensor is absent instead
+of pinned at zero.
+
+**Prometheus scrape config.** Minimal example:
+
+```yaml
+scrape_configs:
+  - job_name: gpuwatch
+    static_configs:
+      - targets: ['localhost:9877']
+```
+
 ## Develop
 
 ```bash

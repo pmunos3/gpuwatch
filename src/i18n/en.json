@@ -26,6 +26,8 @@
   "Print one snapshot of local GPUs as pipe-delimited lines and exit.": "Print one snapshot of local GPUs as pipe-delimited lines and exit.",
   "With --oneshot, emit JSON instead of pipe-delimited lines.": "With --oneshot, emit JSON instead of pipe-delimited lines.",
   "Run without the main window; keep the tray and alerts.": "Run without the main window; keep the tray and alerts.",
+  "Expose a Prometheus-compatible /metrics endpoint on 127.0.0.1:<port>. 0 (default) means disabled.": "Expose a Prometheus-compatible /metrics endpoint on 127.0.0.1:<port>. 0 (default) means disabled.",
+  "Bind address for --prometheus-port. Default 127.0.0.1. Use 'any' to listen on every interface (no auth — only safe behind a firewall or reverse proxy).": "Bind address for --prometheus-port. Default 127.0.0.1. Use 'any' to listen on every interface (no auth — only safe behind a firewall or reverse proxy).",
   "nvidia-smi timed out": "nvidia-smi timed out",
   "no data for %1 ms": "no data for %1 ms",
   "Temp": "Temp",
