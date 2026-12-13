@@ -276,6 +276,24 @@ QSet<QString> drmVendorIds() {
 bool haveCmd(const QString &program) {
     return !QStandardPaths::findExecutable(program).isEmpty();
 }
+
+// Vendor slug used in source ids and config.json. Must match the slugs
+// embedded in configureSsh/configureLocal so round-tripping a saved host
+// recreates the same `ssh:<alias>:<slug>` id.
+QString vendorSlug(GpuSource::Vendor v) {
+    switch (v) {
+        case GpuSource::VendorIntel:  return QStringLiteral("intel");
+        case GpuSource::VendorAmd:    return QStringLiteral("amd");
+        case GpuSource::VendorNvidia: break;
+    }
+    return QStringLiteral("nvidia");
+}
+GpuSource::Vendor vendorFromSlug(const QString &s) {
+    const QString l = s.trimmed().toLower();
+    if (l == "intel") return GpuSource::VendorIntel;
+    if (l == "amd")   return GpuSource::VendorAmd;
+    return GpuSource::VendorNvidia;
+}
 }  // namespace
 
 QList<GpuSource::Vendor> Backend::detectLocalVendors() {
@@ -579,82 +597,237 @@ void Backend::setThreshold(const QString &uuid, double celsius) {
 }
 
 QVariantList Backend::hosts() const {
+    // One entry per host, not per source: an SSH alias with both nvidia
+    // and intel sources collapses to a single row carrying both vendor
+    // slugs. Local sources are emitted individually so the user can see
+    // each vendor as its own pill — most machines have one local source
+    // anyway, and when they don't the vendor breakdown is genuinely
+    // informative (an NVIDIA+Intel laptop should show both).
     QVariantList out;
+    QHash<QString, int> aliasIndex;  // alias → index into out
+    QStringList aliasOrder;
     for (auto *src : m_sources) {
-        QVariantMap h;
-        h["id"] = src->id();
-        h["kind"] = src->isLocal() ? "local" : "ssh";
-        h["alias"] = src->sshAlias();
-        h["displayName"] = src->displayName();
-        const auto s = src->status();
-        h["status"] = s == GpuSource::Ok       ? "ok"
-                      : s == GpuSource::Polling ? "polling"
-                      : s == GpuSource::Offline ? "offline"
-                                                : "pending";
-        h["lastSeenMs"] = src->lastUpdatedMs();
-        h["error"] = src->lastError();
-        out.append(h);
+        if (src->isLocal()) {
+            QVariantMap h;
+            h["id"] = src->id();
+            h["kind"] = "local";
+            h["alias"] = QString();
+            h["displayName"] = src->displayName();
+            const auto s = src->status();
+            h["status"] = s == GpuSource::Ok       ? "ok"
+                          : s == GpuSource::Polling ? "polling"
+                          : s == GpuSource::Offline ? "offline"
+                                                    : "pending";
+            h["lastSeenMs"] = src->lastUpdatedMs();
+            h["error"] = src->lastError();
+            h["vendors"] = QStringList{vendorSlug(src->vendor())};
+            out.append(h);
+            continue;
+        }
+
+        const QString alias = src->sshAlias();
+        const QString slug = vendorSlug(src->vendor());
+        if (!aliasIndex.contains(alias)) {
+            QVariantMap h;
+            h["id"] = "ssh:" + alias;
+            h["kind"] = "ssh";
+            h["alias"] = alias;
+            h["displayName"] = src->displayName();
+            h["vendors"] = QStringList{slug};
+            // Status aggregated across sources — "ok" only if all are ok,
+            // "offline" if any is offline. Seeded from the first source
+            // and updated as we see more.
+            const auto s = src->status();
+            h["status"] = s == GpuSource::Ok       ? "ok"
+                          : s == GpuSource::Polling ? "polling"
+                          : s == GpuSource::Offline ? "offline"
+                                                    : "pending";
+            h["lastSeenMs"] = src->lastUpdatedMs();
+            h["error"] = src->lastError();
+            aliasOrder.append(alias);
+            aliasIndex.insert(alias, out.size());
+            out.append(h);
+        } else {
+            QVariantMap h = out[aliasIndex.value(alias)].toMap();
+            QStringList v = h.value("vendors").toStringList();
+            if (!v.contains(slug))
+                v.append(slug);
+            h["vendors"] = v;
+            // Worst-status wins (offline > pending > polling > ok) so the
+            // user sees red as soon as any one vendor stream drops.
+            const QString worse[] = {"ok", "polling", "pending", "offline"};
+            const QString cur = h.value("status").toString();
+            const auto curRank = std::find(std::begin(worse), std::end(worse), cur) - std::begin(worse);
+            QString incoming;
+            switch (src->status()) {
+                case GpuSource::Ok:      incoming = "ok"; break;
+                case GpuSource::Polling: incoming = "polling"; break;
+                case GpuSource::Offline: incoming = "offline"; break;
+                default:                 incoming = "pending"; break;
+            }
+            const auto inRank = std::find(std::begin(worse), std::end(worse), incoming) - std::begin(worse);
+            if (inRank > curRank)
+                h["status"] = incoming;
+            h["lastSeenMs"] = qMax(h.value("lastSeenMs").toLongLong(), src->lastUpdatedMs());
+            if (h.value("error").toString().isEmpty())
+                h["error"] = src->lastError();
+            out[aliasIndex.value(alias)] = h;
+        }
     }
     return out;
 }
 
-GpuSource *Backend::addSshSource(const QString &alias, const QString &displayName) {
-    auto *src = new GpuSource(this);
-    src->setId("ssh:" + alias);
-    src->setDisplayName(displayName.isEmpty() ? alias : displayName);
-    // SSH remote hosts stay NVIDIA-only in v0.13.0. Per-vendor remote
-    // probing lands when the config gains an explicit `vendors` array.
-    src->configureSsh(GpuSource::VendorNvidia, alias, defaultQueryArgs());
-    connectSource(src);
-    m_sources.append(src);
-    return src;
+QList<GpuSource::Vendor> Backend::probeSshVendors(const QString &alias) {
+    // One SSH call reads the host's /sys/class/drm vendor ids and tests
+    // for each vendor's CLI on PATH. Case statement mirrors
+    // detectLocalVendors(): 0x10de+nvidia-smi, 0x8086+intel_gpu_top,
+    // 0x1002+rocm-smi. Returns a sorted, de-duplicated comma-separated
+    // list that this side parses back into the Vendor enum.
+    //
+    // Shell is kept POSIX so the probe survives on hosts whose default
+    // login shell isn't bash (busybox, dash, zsh). `set -e` is deliberately
+    // off: a missing `/sys/class/drm` (very old kernel or container) is
+    // treated as "nothing detected", not a probe failure.
+    const QString script =
+        "v=''; "
+        "for f in /sys/class/drm/card*/device/vendor; do "
+        "  [ -f \"$f\" ] || continue; "
+        "  r=$(cat \"$f\" 2>/dev/null); "
+        "  case \"$r\" in "
+        "    0x10de) command -v nvidia-smi >/dev/null 2>&1 && v=\"$v nvidia\" ;; "
+        "    0x8086) command -v intel_gpu_top >/dev/null 2>&1 && v=\"$v intel\" ;; "
+        "    0x1002) command -v rocm-smi >/dev/null 2>&1 && v=\"$v amd\" ;; "
+        "  esac; "
+        "done; "
+        "echo \"$v\" | tr ' ' '\\n' | sort -u | grep -v '^$' | tr '\\n' ','";
+
+    QProcess proc;
+    proc.setProgram("ssh");
+    proc.setArguments({
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=3",
+        "-o", "ServerAliveInterval=2",
+        "-o", "ServerAliveCountMax=2",
+        alias, "sh", "-c", script,
+    });
+    proc.start();
+    if (!proc.waitForStarted(1000))
+        return {};
+    // 5s total — fits the slow-SSH case without stalling the Hosts dialog.
+    if (!proc.waitForFinished(5000)) {
+        proc.kill();
+        proc.waitForFinished(500);
+        return {};
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0)
+        return {};
+
+    const QString raw = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    QList<GpuSource::Vendor> out;
+    for (const QString &slug : raw.split(',', Qt::SkipEmptyParts)) {
+        const GpuSource::Vendor v = vendorFromSlug(slug);
+        if (!out.contains(v))
+            out.append(v);
+    }
+    return out;
+}
+
+GpuSource *Backend::addSshSources(const QString &alias, const QString &displayName,
+                                  const QList<GpuSource::Vendor> &vendors) {
+    // One GpuSource per vendor; each gets its own ssh:<alias>:<vendor> id
+    // so the existing sparkline-history and threshold maps don't collide.
+    // The first source is returned so addHost() can start() it — the rest
+    // start together on the next tick.
+    GpuSource *first = nullptr;
+    for (GpuSource::Vendor v : vendors) {
+        auto *src = new GpuSource(this);
+        src->setId(QString("ssh:%1:%2").arg(alias, vendorSlug(v)));
+        src->setDisplayName(displayName.isEmpty() ? alias : displayName);
+        src->configureSsh(v, alias,
+                          v == GpuSource::VendorNvidia ? defaultQueryArgs() : QStringList{});
+        connectSource(src);
+        m_sources.append(src);
+        if (!first) first = src;
+    }
+    return first;
 }
 
 void Backend::addHost(const QString &alias, const QString &displayName) {
     const QString a = alias.trimmed();
     if (a.isEmpty())
         return;
-    const QString id = "ssh:" + a;
-    // No duplicates — same alias, same source.
+    // No duplicates — any source with this alias already present counts.
     for (auto *s : std::as_const(m_sources))
-        if (s->id() == id)
+        if (s->sshAlias() == a)
             return;
-    auto *src = addSshSource(a, displayName);
+
+    // Probe the remote for vendors we can poll. Any failure (no SSH key,
+    // host down, slow handshake past 5 s, no matching GPUs or tooling)
+    // falls back to NVIDIA so users adding a known-NVIDIA host don't get
+    // an empty panel on a transient network hiccup.
+    QList<GpuSource::Vendor> vendors = probeSshVendors(a);
+    if (vendors.isEmpty())
+        vendors.append(GpuSource::VendorNvidia);
+
+    GpuSource *first = addSshSources(a, displayName, vendors);
     emit hostsChanged();
     saveConfig();
-    if (m_started && !m_paused)
-        src->start();
+    if (first && m_started && !m_paused) {
+        // Start every source that belongs to this host, not just the first
+        // one — they were all appended by addSshSources().
+        for (auto *s : std::as_const(m_sources))
+            if (s->sshAlias() == a)
+                s->start();
+    }
 }
 
 void Backend::removeHost(const QString &id) {
     // Never remove a local source — only SSH hosts are user-removable.
-    for (int i = 0; i < m_sources.size(); ++i) {
+    // `id` is the host-level id `ssh:<alias>`; every source that shares
+    // that alias (one per vendor the remote has) goes with it.
+    const QString prefix = QStringLiteral("ssh:");
+    if (!id.startsWith(prefix))
+        return;
+    const QString alias = id.mid(prefix.size());
+    bool removed = false;
+    for (int i = m_sources.size() - 1; i >= 0; --i) {
         if (m_sources[i]->isLocal())
             continue;
-        if (m_sources[i]->id() == id) {
-            GpuSource *s = m_sources.takeAt(i);
-            s->stop();
-            s->deleteLater();
-            aggregate();
-            applyAlerts();
-            emit gpusChanged();
-            emit hostsChanged();
-            saveConfig();
-            return;
-        }
+        if (m_sources[i]->sshAlias() != alias)
+            continue;
+        GpuSource *s = m_sources.takeAt(i);
+        s->stop();
+        s->deleteLater();
+        removed = true;
+    }
+    if (removed) {
+        aggregate();
+        applyAlerts();
+        emit gpusChanged();
+        emit hostsChanged();
+        saveConfig();
     }
 }
 
 void Backend::renameHost(const QString &id, const QString &displayName) {
+    // Host-level rename: every source sharing the alias gets the new
+    // display name so the window groups them under one header.
+    const QString prefix = QStringLiteral("ssh:");
+    if (!id.startsWith(prefix))
+        return;
+    const QString alias = id.mid(prefix.size());
+    bool any = false;
     for (auto *src : std::as_const(m_sources)) {
-        if (src->id() == id) {
-            src->setDisplayName(displayName.isEmpty() ? src->sshAlias() : displayName);
-            emit hostsChanged();
-            saveConfig();
-            aggregate();  // update host field on each row
-            emit gpusChanged();
-            return;
-        }
+        if (src->sshAlias() != alias)
+            continue;
+        src->setDisplayName(displayName.isEmpty() ? alias : displayName);
+        any = true;
+    }
+    if (any) {
+        emit hostsChanged();
+        saveConfig();
+        aggregate();
+        emit gpusChanged();
     }
 }
 
@@ -677,20 +850,41 @@ void Backend::loadConfig() {
     }
 
     const QJsonArray hosts = root.value("hosts").toArray();
+    bool migrated = false;
     for (const QJsonValue &v : hosts) {
         const QJsonObject h = v.toObject();
         const QString alias = h.value("alias").toString().trimmed();
         if (alias.isEmpty())
             continue;
-        const QString id = "ssh:" + alias;
+        // Already loaded (shouldn't normally happen — fresh load clears
+        // SSH sources via setConfigPath — but staying idempotent is cheap).
         bool have = false;
         for (auto *s : std::as_const(m_sources))
-            if (s->id() == id)
-                have = true;
+            if (s->sshAlias() == alias) { have = true; break; }
         if (have)
             continue;
-        addSshSource(alias, h.value("displayName").toString());
+
+        // Vendors array added in v0.14; older configs don't have it.
+        // Migration path: probe once and persist the result so the next
+        // launch skips the SSH round trip. If the probe can't reach the
+        // host, cache nothing (so we retry next launch) but add a NVIDIA
+        // source anyway — that's the v0.13.x behaviour.
+        QList<GpuSource::Vendor> vendors;
+        if (h.contains("vendors")) {
+            for (const QJsonValue &slug : h.value("vendors").toArray())
+                vendors.append(vendorFromSlug(slug.toString()));
+        } else {
+            vendors = probeSshVendors(alias);
+            if (!vendors.isEmpty())
+                migrated = true;  // trigger saveConfig after the loop
+        }
+        if (vendors.isEmpty())
+            vendors.append(GpuSource::VendorNvidia);
+
+        addSshSources(alias, h.value("displayName").toString(), vendors);
     }
+    if (migrated)
+        saveConfig();
 }
 
 void Backend::saveConfig() {
@@ -702,15 +896,30 @@ void Backend::saveConfig() {
     for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it)
         thresholds.insert(it.key(), it.value());
 
-    QJsonArray hosts;
+    // Gather sources per alias: one host entry carries every vendor
+    // detected for that alias, not one entry per source.
+    QHash<QString, QJsonObject> perHost;
+    QStringList aliasOrder;  // preserve order of first appearance
     for (GpuSource *src : std::as_const(m_sources)) {
         if (src->isLocal())
             continue;
-        QJsonObject h;
-        h.insert("alias", src->sshAlias());
-        h.insert("displayName", src->displayName());
-        hosts.append(h);
+        const QString alias = src->sshAlias();
+        if (!perHost.contains(alias)) {
+            QJsonObject h;
+            h.insert("alias", alias);
+            h.insert("displayName", src->displayName());
+            h.insert("vendors", QJsonArray{});
+            perHost.insert(alias, h);
+            aliasOrder.append(alias);
+        }
+        QJsonObject &h = perHost[alias];
+        QJsonArray vendors = h.value("vendors").toArray();
+        vendors.append(vendorSlug(src->vendor()));
+        h.insert("vendors", vendors);
     }
+    QJsonArray hosts;
+    for (const QString &alias : aliasOrder)
+        hosts.append(perHost.value(alias));
 
     QJsonObject root;
     root.insert("thresholds", thresholds);

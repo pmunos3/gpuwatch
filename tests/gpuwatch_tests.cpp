@@ -265,6 +265,101 @@ private slots:
         qputenv("PATH", origPath);
     }
 
+    void addHostProbesAndSpawnsPerVendorSources() {
+        // The v0.14 flow: addHost SSHs the remote, asks what vendors it
+        // has, then creates one source per vendor. We shadow ssh with a
+        // fake that detects the probe command (sh -c '<script>') and
+        // replies "nvidia,intel,"; the stream command (nvidia-smi /
+        // intel_gpu_top) also returns a tiny valid payload so the sources
+        // reach the Ok state and show up in gpus().
+        QTemporaryDir dir;
+        const QString fakeSsh = dir.filePath("ssh");
+        QVERIFY(write(fakeSsh, QByteArray(
+            "#!/bin/bash\n"
+            "while [[ \"$1\" == \"-o\" ]]; do shift 2; done\n"
+            "shift\n"  // drop alias
+            // If the next arg is `sh`, this is the probe call; otherwise
+            // the stream call. The probe runs `sh -c <script>`; emit the
+            // CSV vendor list the parser expects.
+            "if [[ \"$1\" == \"sh\" ]]; then\n"
+            "  # The probe script is the only one that walks /sys/class/drm;\n"
+            "  # the NVIDIA stream script contains --query-gpu and the Intel\n"
+            "  # one contains `intel_gpu_top -J`. Match the probe first so a\n"
+            "  # `command -v nvidia-smi` substring doesn't misroute it.\n"
+            "  if [[ \"$*\" == *drm/card* ]]; then\n"
+            "    echo 'intel,nvidia,'\n"
+            "  elif [[ \"$*\" == *--query-gpu* ]]; then\n"
+            "    echo 'G|index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB], memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%], uuid, serial, fan.speed [%], pci.bus_id'\n"
+            "    echo 'G|0, Remote Card, 50, 100 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 40 %, GPU-MULTI, [N/A], 50 %, 00000000:04:00.0'\n"
+            "    echo 'P|gpu_uuid, pid, process_name, used_memory [MiB]'\n"
+            "  elif [[ \"$*\" == *intel_gpu_top*-J* ]]; then\n"
+            "    echo '[{\"period\":{\"duration\":10,\"unit\":\"ms\"},\"engines\":{\"Render/3D\":{\"busy\":12.0,\"unit\":\"%\"}},\"power\":{\"GPU\":1.2,\"unit\":\"W\"}}]'\n"
+            "  fi\n"
+            "fi\n")));
+        QFile::setPermissions(fakeSsh, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray origPath = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + ":" + QString::fromLocal8Bit(origPath)).toLocal8Bit());
+
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+        backend.setCommand("/bin/true", {});
+        backend.addHost("boxC");
+
+        // One host-level entry in hosts(), carrying two vendor slugs.
+        QCOMPARE(backend.hosts().size(), 2);  // 1 local + 1 ssh (collapsed)
+        const QVariantMap ssh = backend.hosts().last().toMap();
+        QCOMPARE(ssh.value("alias").toString(), QString("boxC"));
+        const QStringList vendors = ssh.value("vendors").toStringList();
+        QVERIFY(vendors.contains("nvidia"));
+        QVERIFY(vendors.contains("intel"));
+
+        // Config persists the vendors array verbatim so the next launch
+        // skips the probe.
+        QFile cfg(dir.filePath("config.json"));
+        QVERIFY(cfg.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(cfg.readAll()).object();
+        const QJsonArray hostsArr = root.value("hosts").toArray();
+        QCOMPARE(hostsArr.size(), 1);
+        const QJsonArray savedVendors = hostsArr[0].toObject().value("vendors").toArray();
+        QSet<QString> savedSlugs;
+        for (const QJsonValue &v : savedVendors) savedSlugs.insert(v.toString());
+        QCOMPARE(savedSlugs, QSet<QString>({"nvidia", "intel"}));
+
+        qputenv("PATH", origPath);
+    }
+
+    void loadConfigWithVendorsSkipsProbe() {
+        // When the stored config already lists vendors, Backend must honor
+        // them without asking SSH anything. Point ssh at /bin/false so any
+        // attempted probe is unambiguously a failure the test can catch.
+        QTemporaryDir dir;
+        const QString fakeSsh = dir.filePath("ssh");
+        QVERIFY(write(fakeSsh, "#!/bin/bash\nexit 7\n"));
+        QFile::setPermissions(fakeSsh, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray origPath = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + ":" + QString::fromLocal8Bit(origPath)).toLocal8Bit());
+
+        const QString configPath = dir.filePath("config.json");
+        QFile cfg(configPath);
+        QVERIFY(cfg.open(QIODevice::WriteOnly));
+        cfg.write(R"({"hosts":[{"alias":"preseeded","displayName":"Pre","vendors":["intel","amd"]}]})");
+        cfg.close();
+
+        Backend backend;
+        backend.setConfigPath(configPath);
+        backend.setCommand("/bin/true", {});
+
+        // No probe should have run (ssh exits 7); still both vendors are
+        // live in hosts() because the config said so.
+        QCOMPARE(backend.hosts().size(), 2);  // 1 local + 1 ssh
+        const QVariantMap ssh = backend.hosts().last().toMap();
+        const QStringList vendors = ssh.value("vendors").toStringList();
+        QVERIFY(vendors.contains("intel"));
+        QVERIFY(vendors.contains("amd"));
+
+        qputenv("PATH", origPath);
+    }
+
     void removeHostDropsItsRows() {
         QTemporaryDir dir;
         const QString fakeSsh = dir.filePath("ssh");

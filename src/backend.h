@@ -101,7 +101,17 @@ private:
     void aggregate();     // merge rows from every source into m_gpus
     void applyAlerts();   // tags m_gpus and emits triggered/cleared signals
     void connectSource(GpuSource *src);
-    GpuSource *addSshSource(const QString &alias, const QString &displayName);
+    // Create one SSH source per listed vendor and connect them. Returns
+    // the first source created (used for the initial start() kick).
+    GpuSource *addSshSources(const QString &alias, const QString &displayName,
+                             const QList<GpuSource::Vendor> &vendors);
+
+    // Ask a remote host over SSH which GPU vendors it has usable tooling
+    // for. One blocking SSH call with a short timeout; returns the
+    // detected vendors, or an empty list if the host is unreachable or
+    // has nothing we can poll. Caller is responsible for falling back to
+    // a sensible default (NVIDIA) when the result is empty.
+    static QList<GpuSource::Vendor> probeSshVendors(const QString &alias);
     GpuSource *localSource() const;
 
     QList<GpuSource *> m_sources;  // index 0 is always the local source

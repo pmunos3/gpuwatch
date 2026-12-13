@@ -128,9 +128,12 @@ packages). gpuwatch auto-detects whichever vendor tools are on your
 | AMD    | `rocm-smi` (from ROCm)      | none (sudo -n fallback for locked-down sensor paths)                        | metrics only (temp, power, util, VRAM bytes) — no process list |
 
 A mixed host (e.g. NVIDIA dGPU + Intel iGPU, or NVIDIA dGPU +
-multiple Radeon cards) shows every card as a separate row under the
-same **local** section. SSH remote hosts remain NVIDIA-only in
-v0.13; Intel/AMD over SSH lands in v0.14.
+multiple Radeon cards) shows every card as a separate row under its
+host section. **SSH remote hosts** work the same way as of v0.14 —
+gpuwatch probes the remote on first connect for which vendors it
+has usable tooling for, caches the result in config, and spawns one
+source per vendor. A remote with an NVIDIA dGPU and an Intel iGPU
+shows both under one host header.
 
 If autodetect misses a vendor on your box — e.g. inside a container
 without `/sys` bind-mounted, or with an unusual DRM wiring — set

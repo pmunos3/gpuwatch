@@ -13,6 +13,34 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.14.0 — 2026-12-13
+
+- SSH remote vendor probing. Adding an SSH host now runs a short
+  shell probe over the same connection (`/sys/class/drm/*/device/vendor`
+  + a `command -v` check for each vendor's CLI) to discover which
+  vendors the remote has, then creates one source per vendor. A
+  remote with NVIDIA + Intel + AMD surfaces three cards under one
+  host header.
+- Config schema gained a `vendors` array per host entry. Older
+  configs without the field get probed once at load time and the
+  result is persisted; next launch skips the SSH round-trip. The
+  probe has a 5 s total timeout and falls back to NVIDIA if the host
+  is unreachable, so existing hosts don't regress on a transient
+  network hiccup.
+- Hosts dialog collapses a multi-vendor remote into one row with a
+  `vendors` list (e.g. `["intel","nvidia"]`) instead of showing the
+  alias once per vendor. Remove and rename apply to every source
+  sharing the alias.
+- Worst-status wins for a host's aggregated state: a remote where
+  NVIDIA is Ok but Intel is Offline shows Offline, so the user sees
+  red immediately.
+- New source id scheme for SSH: `ssh:<alias>:<vendor>` (e.g.
+  `ssh:llm0:intel`). Matches the `local:<vendor>` pattern from
+  v0.13.0 so sparkline history and threshold storage don't collide
+  between vendors on the same host.
+- 2 new tests exercise the full probe + persist + reload cycle and a
+  preseeded-config fast path. Suite is at 34 cases.
+
 ## 0.13.1 — 2026-12-13
 
 - AMD GPU support via `rocm-smi -j`. gpuwatch now auto-detects an AMD

@@ -35,6 +35,7 @@ public:
     QString displayName() const { return m_displayName; }
     bool isLocal() const { return m_isLocal; }
     QString sshAlias() const { return m_sshAlias; }
+    Vendor vendor() const { return m_vendor; }
     QVariantList rows() const { return m_rows; }
     Status status() const { return m_status; }
     QString lastError() const { return m_lastError; }
