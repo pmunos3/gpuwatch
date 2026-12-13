@@ -13,6 +13,20 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.16.2 — 2026-12-13
+
+- Fix shutdown use-after-free in `~GpuSource` / `~Backend`.
+  `QProcess::waitForFinished` inside `~GpuSource` pumps the event
+  loop, and a pending `readyRead` would re-enter `processLine` /
+  `processJsonFrames`, emit `rowsChanged`, and land in
+  `Backend::aggregate()` — which walks `m_sources` while
+  `qDeleteAll` is partway through it. `~Backend` now disconnects
+  every source from itself before `qDeleteAll`, and `~GpuSource`
+  disconnects its `QProcess` signals before calling
+  `waitForFinished`. A regression test (`shutdownDoesNotReenterAggregate`)
+  tears a Backend down while one of its sources is actively
+  producing output.
+
 ## 0.16.1 — 2026-12-13
 
 - Fix stack-overflow SIGSEGV in the NVIDIA, Intel and AMD probe

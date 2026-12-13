@@ -89,6 +89,11 @@ QString GpuSource::vendorStreamCmd(Vendor v, const QStringList &queryArgs) {
 
 GpuSource::~GpuSource() {
     m_stopping = true;
+    // waitForFinished pumps the event loop. Any pending readyRead would
+    // otherwise re-enter processLine / processJsonFrames and emit
+    // rowsChanged while the object is being destroyed — disconnect the
+    // process signals first so the pump drains the pipe silently.
+    m_process.disconnect(this);
     if (m_process.state() != QProcess::NotRunning) {
         m_process.terminate();
         if (!m_process.waitForFinished(500))

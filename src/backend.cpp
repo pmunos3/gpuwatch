@@ -16,8 +16,14 @@
 #include "gpusource.h"
 
 Backend::~Backend() {
-    // GpuSource destructors terminate their own QProcess, but clean up the
-    // list here anyway so ~QObject doesn't race with pending signals.
+    // Detach every source from Backend's slots BEFORE tearing them down.
+    // Each ~GpuSource calls QProcess::waitForFinished, which pumps the
+    // event loop; a buffered readyRead firing during that pump used to
+    // emit rowsChanged → Backend::aggregate(), which walks m_sources
+    // while qDeleteAll is partway through it. Observed as a shutdown
+    // use-after-free in b550 crash reports (14:14 on 2026-12-13).
+    for (auto *src : std::as_const(m_sources))
+        src->disconnect(this);
     qDeleteAll(m_sources);
     m_sources.clear();
 }

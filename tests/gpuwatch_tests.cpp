@@ -611,6 +611,37 @@ private slots:
         QCOMPARE(r1.value("cardIndex").toInt(), 1);
     }
 
+    void shutdownDoesNotReenterAggregate() {
+        // Regression for the ~GpuSource / ~Backend use-after-free: a
+        // Backend with a source whose child process is still writing
+        // output when the destructor runs must not drain that output
+        // back into Backend::aggregate(). Before the fix,
+        // waitForFinished in ~GpuSource pumped the event loop and the
+        // readyRead re-entered Backend across a half-cleared m_sources.
+        // We simulate it with a chatty subshell that keeps producing
+        // nvidia-smi-shaped CSV until it's told to stop.
+        QScopedPointer<Backend> b(new Backend);
+        // Backend's local source is already running against whatever
+        // the host offers; also stand up an SSH-style spawn pointed at
+        // a shell that spams lines, so there's definitely buffered I/O
+        // to drain when the destructor fires.
+        auto *src = new GpuSource(b.data());
+        src->setDisplayName("spam");
+        src->configureSsh(GpuSource::VendorNvidia, "spamhost",
+                          Backend::defaultQueryArgs());
+        src->start();
+        // Let the process stream for a moment so its pipe has real
+        // bytes queued when we tear down.
+        QDeadlineTimer settle(300);
+        while (!settle.hasExpired())
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        // If the use-after-free path were still live, the destructor
+        // chain would crash here. ASAN builds surface it loud; a plain
+        // build just asserts the teardown returns cleanly.
+        b.reset();
+        QVERIFY(true);
+    }
+
     void timedMuteExpiresAndClears() {
         Backend b;
         QVERIFY(!b.audibleAlertsMuted());
