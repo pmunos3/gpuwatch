@@ -101,7 +101,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QGuiApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.18.0");
+    QCoreApplication::setApplicationVersion("0.18.1");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -147,7 +147,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.18.0");
+    app.setApplicationVersion("0.18.1");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's
@@ -231,26 +231,28 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    // --quiet mode runs the tray + alerts only, with no window. Skip loading
-    // Main.qml and go straight to the tray tree; a left-click on the tray
-    // can still open the window on demand via a future enhancement.
-    if (!quiet) {
-        engine.load(QUrl("qrc:/Main.qml"));
-        if (engine.rootObjects().isEmpty())
-            return 1;
-    }
+    // Always load Main.qml, even in --quiet mode — the tray's "Show
+    // window" menu item needs a real window object to toggle, and the
+    // systemd service runs with --quiet. In the old code, --quiet
+    // skipped Main.qml entirely and the tray's showMainWindow() hit
+    // `if (!mainWindow) return` as a silent no-op. In --quiet mode
+    // we hide the window immediately after construction so startup
+    // stays tray-only; the user can bring it up on demand.
+    engine.load(QUrl("qrc:/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+        return 1;
 
-    // The tray lives in its own QML tree so the window test can load Main.qml
-    // alone, without a System Tray host. It needs the window handle to show
-    // and hide, so expose it as a context property before loading. In --quiet
-    // mode there's no window; expose a null and let Tray.qml handle it.
-    if (!quiet && !engine.rootObjects().isEmpty()) {
-        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
-            engine.rootContext()->setContextProperty("mainWindow", window);
-        }
-    } else if (quiet) {
-        engine.rootContext()->setContextProperty("mainWindow", QVariant());
+    QQuickWindow *mainWindow = nullptr;
+    if (auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+        mainWindow = w;
+        // --quiet mode is the systemd-service launch: the tray is the
+        // user-facing surface and the window is on-demand. Main.qml's
+        // `visible: true` runs before we get here, so hide after.
+        if (quiet)
+            mainWindow->hide();
     }
+    engine.rootContext()->setContextProperty("mainWindow",
+        mainWindow ? QVariant::fromValue<QObject *>(mainWindow) : QVariant());
     engine.load(QUrl("qrc:/Tray.qml"));
 
     // Tray.qml's root is SystemTrayIcon, which has no child slot for a

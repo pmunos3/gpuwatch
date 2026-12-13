@@ -13,6 +13,20 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.18.1 — 2026-12-13
+
+- **Permanent fix for the tray "Show window" no-op.** The
+  systemd service launches with `--quiet`, and the old code
+  branch for that flag skipped loading Main.qml entirely —
+  `mainWindow` was a null QVariant, and the tray's showMainWindow()
+  returned immediately on `if (!mainWindow) return`. v0.17.3, 4, 5
+  all appeared to "fix" show-window but each only patched a
+  different branch; the real failure case (service-launched
+  --quiet) never had a window to show in the first place. Main.qml
+  is now loaded in every mode; --quiet hides the window right
+  after construction so startup stays tray-only, and the tray can
+  now bring the real window up on demand — permanently.
+
 ## 0.18.0 — 2026-12-13
 
 - **Per-axis alert thresholds.** Temperature stays; fan %, power
