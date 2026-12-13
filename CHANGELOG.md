@@ -13,6 +13,17 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.7 — 2026-12-13
+
+- The systemd user service now kills any orphan gpuwatch process
+  before starting a fresh one. A previous instance launched via
+  the autostart .desktop file, a manual run, or an older binary
+  that the service doesn't own would otherwise keep running and
+  shadow the tray icon, so the upgraded copy had no effect until
+  the user killed it by hand. An `ExecStartPre` running
+  `pkill -KILL -f ".local/bin/gpuwatch"` cleans those up; the
+  stock `Restart=on-failure` policy then keeps the new one up.
+
 ## 0.17.6 — 2026-12-13
 
 - Show the running version in the tray tooltip header — hovering

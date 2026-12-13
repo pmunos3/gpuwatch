@@ -8,6 +8,12 @@ After=graphical-session.target
 
 [Service]
 Type=simple
+# Kill any gpuwatch that was started outside this unit (an autostart
+# .desktop launch, a prior manual run, or an instance of an older
+# version that systemd doesn't own). Runs before ExecStart so the
+# fresh process isn't in its own target. The `|| true` keeps the
+# unit from failing when there are no orphans.
+ExecStartPre=/bin/sh -c 'pkill -KILL -f "\\.local/bin/gpuwatch" || /bin/true'
 # Relies on PATH, so it works whether gpuwatch is in /usr/bin (distro
 # package), /usr/local/bin (make install), or ~/.local/bin (user install).
 ExecStart=gpuwatch --quiet
