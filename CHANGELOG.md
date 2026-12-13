@@ -13,6 +13,37 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.0 — 2026-12-13
+
+- **History popup** (**G** / shortcut overlay). A full-size dialog
+  charts the last 15 minutes of temperature per card, with a
+  dashed red line marking its alert threshold and auto-scaled
+  axis labels. Backend keeps a per-UUID ring buffer (900 samples
+  @ 1 Hz) that resets at launch.
+- **CSV / JSON log** via `--log <file>`. One row per GPU per
+  poll; `.csv` writes a header on first open and quoted CSV
+  rows; `.json` / `.jsonl` writes JSON Lines. Append-mode across
+  restarts. Columns: `timestamp, host, uuid, name, temp_c,
+  util_percent, mem_used_mib, mem_total_mib, power_w,
+  fan_percent, status, threshold_c`.
+- **Per-vendor host breakdown** in the Hosts popup. Each remote
+  host's row now expands into one sub-row per vendor stream
+  (status dot + status name), with the per-vendor error text
+  surfaced when any stream is offline. "nvidia: ok, intel:
+  offline" instead of hiding a vendor failure behind the
+  worst-wins host dot.
+- **Timed-mute label**. While a timed mute is counting down, the
+  tray submenu title reads *"Mute alert sound (14:32 left)"*,
+  ticked once a second off a 1 Hz Timer bound to
+  `muteSecondsRemaining()`.
+- **Alert-cleared chime**. One soft freedesktop `complete` sound
+  fires when the last alerting card drops back under its
+  threshold. Respects every mute surface.
+- **Grafana dashboard JSON** at `docs/grafana-gpuwatch-dashboard.json`.
+  Five panels (temperature with 75/85 °C thresholds,
+  utilization, power, VRAM used %, fan) and host/GPU
+  dropdowns. Import via Dashboards → New → Import.
+
 ## 0.16.2 — 2026-12-13
 
 - Fix shutdown use-after-free in `~GpuSource` / `~Backend`.

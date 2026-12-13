@@ -554,6 +554,50 @@ void Backend::clearMute() {
         saveConfig();  // permanent toggle flipped — persist it
 }
 
+QVariantList Backend::history(const QString &uuid) const {
+    return m_longHistory.value(uuid);
+}
+
+void Backend::appendLongHistory() {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (const QVariant &v : std::as_const(m_gpus)) {
+        const QVariantMap r = v.toMap();
+        const QString uuid = r.value("uuid").toString();
+        if (uuid.isEmpty()) continue;
+        QVariantList &ring = m_longHistory[uuid];
+        QVariantMap s;
+        s["t"]       = now;
+        s["temp"]    = r.value("tempCelsius").toDouble();
+        s["util"]    = r.value("utilGpuPct").toDouble();
+        // power.draw is stored as "123.45 W" — split off the number.
+        s["power"]   = r.value("power").toString().split(' ').value(0).toDouble();
+        s["memUsed"] = r.value("memoryUsedMiB").toDouble();
+        ring.append(s);
+        while (ring.size() > kLongHistoryMax)
+            ring.removeFirst();
+    }
+}
+
+QString Backend::openLog(const QString &path) {
+    if (m_logFile.isOpen())
+        m_logFile.close();
+    if (path.isEmpty())
+        return {};
+    m_logIsJson = path.endsWith(".jsonl", Qt::CaseInsensitive)
+               || path.endsWith(".json",  Qt::CaseInsensitive);
+    const bool fresh = !QFileInfo::exists(path);
+    m_logFile.setFileName(path);
+    if (!m_logFile.open(QIODevice::Append | QIODevice::Text))
+        return m_logFile.errorString();
+    if (fresh && !m_logIsJson) {
+        m_logFile.write("timestamp,host,uuid,name,temp_c,util_percent,"
+                        "mem_used_mib,mem_total_mib,power_w,fan_percent,"
+                        "status,threshold_c\n");
+        m_logFile.flush();
+    }
+    return {};
+}
+
 int Backend::muteSecondsRemaining() const {
     if (m_audibleMuteUntilMs <= 0) return 0;
     const qint64 remain = m_audibleMuteUntilMs
@@ -722,6 +766,57 @@ void Backend::applyAlerts() {
         m_audibleMuteUntilCleared = false;
         emit audibleAlertsMutedChanged();
     }
+
+    // Record one sample per GPU in the long-history ring now that
+    // rows are finalized (threshold + alert state present).
+    appendLongHistory();
+
+    // Append a row per GPU to the log file if one is open. Called from
+    // the end of applyAlerts because by now each m_gpus row has its
+    // tempAlert/threshold stamped and the aggregate is settled.
+    if (!m_logFile.isOpen()) return;
+    const QString ts = QDateTime::currentDateTimeUtc()
+                        .toString(Qt::ISODateWithMs);
+    for (const QVariant &v : std::as_const(m_gpus)) {
+        const QVariantMap r = v.toMap();
+        if (m_logIsJson) {
+            QJsonObject o;
+            o["timestamp"] = ts;
+            o["host"]      = r.value("host").toString();
+            o["uuid"]      = r.value("uuid").toString();
+            o["name"]      = r.value("name").toString();
+            o["temp_c"]    = r.value("tempCelsius").toDouble();
+            o["util_percent"]  = r.value("utilGpuPct").toDouble();
+            o["mem_used_mib"]  = r.value("memoryUsedMiB").toDouble();
+            o["mem_total_mib"] = r.value("memoryTotalMiB").toDouble();
+            o["power_w"]       = r.value("power").toString().split(' ').value(0).toDouble();
+            o["fan_percent"]   = r.value("fanPct").toDouble();
+            o["status"]        = r.value("hostStatus").toString();
+            o["threshold_c"]   = r.value("threshold").toDouble();
+            m_logFile.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+            m_logFile.write("\n");
+        } else {
+            auto csv = [](const QString &s) {
+                QString e = s; e.replace('"', "\"\"");
+                return QString("\"%1\"").arg(e);
+            };
+            m_logFile.write(QString("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12\n")
+                .arg(ts,
+                     csv(r.value("host").toString()),
+                     csv(r.value("uuid").toString()),
+                     csv(r.value("name").toString()))
+                .arg(r.value("tempCelsius").toDouble())
+                .arg(r.value("utilGpuPct").toDouble())
+                .arg(r.value("memoryUsedMiB").toDouble())
+                .arg(r.value("memoryTotalMiB").toDouble())
+                .arg(r.value("power").toString().split(' ').value(0).toDouble())
+                .arg(r.value("fanPct").toDouble())
+                .arg(r.value("hostStatus").toString())
+                .arg(r.value("threshold").toDouble())
+                .toUtf8());
+        }
+    }
+    m_logFile.flush();
 }
 
 double Backend::thresholdFor(const QString &uuid) const {
@@ -776,6 +871,14 @@ QVariantList Backend::hosts() const {
             h["lastSeenMs"] = src->lastUpdatedMs();
             h["error"] = src->lastError();
             h["vendors"] = QStringList{vendorSlug(src->vendor())};
+            // Even on a local host, keep a per-vendor breakdown so QML
+            // can render identical rows for local and remote hosts.
+            QVariantMap srow;
+            srow["vendor"] = vendorSlug(src->vendor());
+            srow["status"] = h["status"];
+            srow["error"] = src->lastError();
+            srow["lastSeenMs"] = src->lastUpdatedMs();
+            h["sources"] = QVariantList{srow};
             out.append(h);
             continue;
         }
@@ -799,6 +902,12 @@ QVariantList Backend::hosts() const {
                                                     : "pending";
             h["lastSeenMs"] = src->lastUpdatedMs();
             h["error"] = src->lastError();
+            QVariantMap srow0;
+            srow0["vendor"] = slug;
+            srow0["status"] = h["status"];
+            srow0["error"] = src->lastError();
+            srow0["lastSeenMs"] = src->lastUpdatedMs();
+            h["sources"] = QVariantList{srow0};
             aliasOrder.append(alias);
             aliasIndex.insert(alias, out.size());
             out.append(h);
@@ -826,6 +935,14 @@ QVariantList Backend::hosts() const {
             h["lastSeenMs"] = qMax(h.value("lastSeenMs").toLongLong(), src->lastUpdatedMs());
             if (h.value("error").toString().isEmpty())
                 h["error"] = src->lastError();
+            QVariantList srows = h.value("sources").toList();
+            QVariantMap srow;
+            srow["vendor"] = slug;
+            srow["status"] = incoming;
+            srow["error"] = src->lastError();
+            srow["lastSeenMs"] = src->lastUpdatedMs();
+            srows.append(srow);
+            h["sources"] = srows;
             out[aliasIndex.value(alias)] = h;
         }
     }

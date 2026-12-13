@@ -228,6 +228,24 @@ Either way, the window stays closed on login — the tray icon appears
 and alerts pop as desktop notifications. Open the window from the
 tray when you want to look at it.
 
+## History popup
+
+Press **G** or open the window and hit the keyboard-shortcuts overlay. A popup charts the last 15 minutes of temperature per card, with a dashed red line marking its alert threshold. Refreshes every second while open; closes with Esc or the Close button. Ring buffers are per-UUID in memory — nothing on disk, no cross-run history.
+
+## CSV / JSON log
+
+Launch with `--log <file>` to append one row per GPU per poll. The file's extension picks the format:
+
+- `.csv` (anything else) → a header row is written on first open, then quoted CSV rows.
+- `.json` or `.jsonl` → one JSON object per line (JSON Lines).
+
+Columns/fields: `timestamp, host, uuid, name, temp_c, util_percent, mem_used_mib, mem_total_mib, power_w, fan_percent, status, threshold_c`. Appends across restarts.
+
+```sh
+gpuwatch --quiet --log ~/gpuwatch.csv
+gpuwatch --quiet --log ~/gpuwatch.jsonl
+```
+
 ## Prometheus / Grafana
 
 gpuwatch can expose a `/metrics` endpoint for Prometheus,
@@ -282,6 +300,14 @@ scrape_configs:
     static_configs:
       - targets: ['localhost:9877']
 ```
+
+**Grafana dashboard.** A ready-made dashboard sits at `docs/grafana-gpuwatch-dashboard.json`:
+
+1. In Grafana, **Dashboards → New → Import**.
+2. Upload the file (or paste its contents).
+3. Pick your Prometheus data source when prompted.
+
+Five panels out of the box: temperature with 75 °C / 85 °C thresholds, utilization, power, VRAM-used percent, and fan speed. Host and GPU dropdowns at the top filter every panel.
 
 ## Develop
 

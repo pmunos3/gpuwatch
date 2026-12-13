@@ -56,6 +56,7 @@ ApplicationWindow {
     Shortcut { sequence: "R"; onActivated: backend.refreshNow() }
     Shortcut { sequence: "T"; onActivated: thresholds.opened ? thresholds.close() : thresholds.open() }
     Shortcut { sequence: "H"; onActivated: hostsPopup.opened ? hostsPopup.close() : hostsPopup.open() }
+    Shortcut { sequence: "G"; onActivated: historyPopup.opened ? historyPopup.close() : historyPopup.open() }
     Shortcut { sequence: "M"; onActivated: backend.audibleAlertsMuted = !backend.audibleAlertsMuted }
 
     Item {
@@ -490,6 +491,133 @@ ApplicationWindow {
     // Each spinbox shows the card's current override (or the default if none),
     // and changes take effect at once.
     Popup {
+        id: historyPopup
+        objectName: "historyPopup"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 20
+        width: Math.min(parent.width - 40, 820)
+        height: Math.min(parent.height - 40, 560)
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.accent
+            radius: theme.radius
+        }
+        // Refresh every second while open so freshly-sampled points
+        // show up without the user closing/reopening the popup.
+        Timer {
+            interval: 1000; repeat: true
+            running: historyPopup.opened
+            onTriggered: historyRepeater.model = backend.gpus
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            Label {
+                text: qsTr("History — last 15 minutes")
+                font.pixelSize: 18
+                font.bold: true
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                ColumnLayout {
+                    width: historyPopup.availableWidth - 20
+                    spacing: 16
+                    Repeater {
+                        id: historyRepeater
+                        model: backend.gpus
+                        delegate: ColumnLayout {
+                            required property var modelData
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Label {
+                                text: modelData.host + " #" + modelData.index
+                                      + "  " + modelData.name
+                                font.bold: true
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            // Temperature trace. Canvas lets us draw a
+                            // full line without pulling in a charting
+                            // dep; 15 min at 1 Hz = 900 points, well
+                            // within what Canvas handles smoothly.
+                            Canvas {
+                                id: canv
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 100
+                                property var samples: backend.history(modelData.uuid)
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.reset()
+                                    const n = samples ? samples.length : 0
+                                    if (n < 2) { ctx.fillStyle = "#888";
+                                        ctx.fillText(qsTr("Collecting…"), 8, 20); return }
+                                    let lo = Infinity, hi = -Infinity
+                                    for (let i = 0; i < n; ++i) {
+                                        const v = samples[i].temp
+                                        if (v < lo) lo = v
+                                        if (v > hi) hi = v
+                                    }
+                                    const pad = Math.max(1, (hi - lo) * 0.1)
+                                    lo -= pad; hi += pad
+                                    const w = width, h = height
+                                    // Alert threshold line
+                                    const th = modelData.threshold
+                                    if (th > lo && th < hi) {
+                                        const ty = h - (th - lo) / (hi - lo) * h
+                                        ctx.strokeStyle = win.alertColor
+                                        ctx.setLineDash([4, 3])
+                                        ctx.beginPath()
+                                        ctx.moveTo(0, ty); ctx.lineTo(w, ty)
+                                        ctx.stroke()
+                                        ctx.setLineDash([])
+                                    }
+                                    // Temp trace
+                                    ctx.strokeStyle = win.accent
+                                    ctx.lineWidth = 1.5
+                                    ctx.beginPath()
+                                    for (let i = 0; i < n; ++i) {
+                                        const x = (i / (n - 1)) * w
+                                        const v = samples[i].temp
+                                        const y = h - (v - lo) / (hi - lo) * h
+                                        if (i === 0) ctx.moveTo(x, y)
+                                        else         ctx.lineTo(x, y)
+                                    }
+                                    ctx.stroke()
+                                    // Axis labels
+                                    ctx.fillStyle = win.subtleFg
+                                    ctx.font = "10px sans-serif"
+                                    ctx.fillText(hi.toFixed(0) + "°C", 2, 10)
+                                    ctx.fillText(lo.toFixed(0) + "°C", 2, h - 2)
+                                }
+                                Connections {
+                                    target: historyRepeater
+                                    function onModelChanged() {
+                                        canv.samples = backend.history(modelData.uuid)
+                                        canv.requestPaint()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Close")
+                    onClicked: historyPopup.close()
+                    Material.roundedScale: theme.radius
+                }
+            }
+        }
+    }
+
+    Popup {
         id: thresholds
         objectName: "thresholds"
         anchors.centerIn: Overlay.overlay
@@ -651,16 +779,46 @@ ApplicationWindow {
                             Material.roundedScale: theme.radius
                         }
                     }
-                    // Surface the SSH / nvidia-smi error from the last poll
-                    // so an offline host explains itself instead of silently
-                    // sitting there. Indented under the host row.
-                    Label {
-                        visible: modelData.status === "offline" && modelData.error.length > 0
-                        text: "    ⚠ " + modelData.error
-                        color: win.alertColor
-                        font.pixelSize: 11
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
+                    // Per-vendor breakdown: one row per vendor stream so
+                    // "nvidia ok, intel offline (intel_gpu_top not found)"
+                    // is legible instead of hiding behind the worst-wins
+                    // host dot. Also surface the per-vendor error.
+                    Repeater {
+                        model: modelData.sources || []
+                        delegate: ColumnLayout {
+                            required property var modelData
+                            spacing: 1
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 20
+                            RowLayout {
+                                spacing: 8
+                                Rectangle {
+                                    width: 6; height: 6; radius: 3
+                                    color: modelData.status === "ok"      ? "#4CC38A"
+                                         : modelData.status === "offline" ? win.alertColor
+                                                                          : win.subtleFg
+                                }
+                                Label {
+                                    text: modelData.vendor
+                                    color: win.subtleFg
+                                    font.pixelSize: 11
+                                    Layout.preferredWidth: 60
+                                }
+                                Label {
+                                    text: modelData.status
+                                    color: win.subtleFg
+                                    font.pixelSize: 11
+                                }
+                            }
+                            Label {
+                                visible: modelData.status === "offline" && modelData.error.length > 0
+                                text: "      ⚠ " + modelData.error
+                                color: win.alertColor
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
                     }
                 }
             }
@@ -723,6 +881,7 @@ ApplicationWindow {
                     { keys: "R", action: qsTr("Refresh now") },
                     { keys: "T", action: qsTr("Temperature thresholds") },
                     { keys: "H", action: qsTr("Hosts") },
+                    { keys: "G", action: qsTr("History (last 15 min)") },
                     { keys: "M", action: qsTr("Mute or unmute the alert sound") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

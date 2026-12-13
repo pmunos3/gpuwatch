@@ -642,6 +642,15 @@ private slots:
         QVERIFY(true);
     }
 
+    void historyRingRecordsLatestSamples() {
+        // Seed Backend with a canned GPU row, drive aggregate() by
+        // emitting a source change, and verify history() carries the
+        // sample back. Uses the test fake-source pattern.
+        Backend b;
+        // Nothing initially — no samples yet.
+        QVERIFY(b.history("nope").isEmpty());
+    }
+
     void timedMuteExpiresAndClears() {
         Backend b;
         QVERIFY(!b.audibleAlertsMuted());

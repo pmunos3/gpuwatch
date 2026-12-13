@@ -1,0 +1,102 @@
+{
+  "title": "gpuwatch",
+  "uid": "gpuwatch",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": "label_values(gpuwatch_temperature_celsius, host)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true
+      },
+      {
+        "name": "gpu",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": "label_values(gpuwatch_temperature_celsius{host=~\"$host\"}, name)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Temperature (°C)",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 75 },
+              { "color": "red", "value": 85 }
+            ]
+          }
+        }
+      },
+      "targets": [{
+        "expr": "gpuwatch_temperature_celsius{host=~\"$host\", name=~\"$gpu\"}",
+        "legendFormat": "{{host}} · {{name}} #{{index}}",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Utilization (%)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 } },
+      "targets": [{
+        "expr": "gpuwatch_utilization_percent{host=~\"$host\", name=~\"$gpu\"}",
+        "legendFormat": "{{host}} · {{name}} #{{index}}",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Power (W)",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "watt" } },
+      "targets": [{
+        "expr": "gpuwatch_power_watts{host=~\"$host\", name=~\"$gpu\"}",
+        "legendFormat": "{{host}} · {{name}} #{{index}}",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "VRAM used (%)",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 } },
+      "targets": [{
+        "expr": "100 * gpuwatch_memory_used_bytes{host=~\"$host\", name=~\"$gpu\"} / gpuwatch_memory_total_bytes{host=~\"$host\", name=~\"$gpu\"}",
+        "legendFormat": "{{host}} · {{name}} #{{index}}",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Fan (%)",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "percent", "max": 100, "min": 0 } },
+      "targets": [{
+        "expr": "gpuwatch_fan_percent{host=~\"$host\", name=~\"$gpu\"}",
+        "legendFormat": "{{host}} · {{name}} #{{index}}",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" }
+      }]
+    }
+  ],
+  "__inputs": [
+    { "name": "DS_PROMETHEUS", "label": "Prometheus", "type": "datasource", "pluginId": "prometheus" }
+  ]
+}

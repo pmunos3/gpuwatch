@@ -65,7 +65,29 @@ SystemTrayIcon {
             // user won't miss the alert, just the ping. The temporary
             // options exist for the "I'm fixing the cooler right now"
             // case so you don't have to remember to un-mute later.
-            title: qsTr("Mute alert sound")
+            // Submenu title shows the remaining time when a timed mute
+            // is active. muteSecondsRemaining() has no NOTIFY signal, so
+            // we drive a 1 Hz counter (`tick`) that invalidates the
+            // binding; the counter only runs while a timed mute is live.
+            id: muteMenu
+            property int tick: 0
+            title: {
+                const _ = tick  // force re-eval each tick
+                const base = qsTr("Mute alert sound")
+                if (!backend.audibleAlertsMuted) return base
+                const sec = backend.muteSecondsRemaining()
+                if (sec <= 0) return base
+                const mm = Math.floor(sec / 60)
+                const ss = ("0" + (sec % 60)).slice(-2)
+                return qsTr("Mute alert sound (%1:%2 left)").arg(mm).arg(ss)
+            }
+            Timer {
+                interval: 1000; repeat: true
+                running: backend.audibleAlertsMuted
+                         && backend.muteSecondsRemaining() > 0
+                onTriggered: muteMenu.tick++
+            }
+
             MenuItem {
                 text: qsTr("Mute permanently")
                 checkable: true

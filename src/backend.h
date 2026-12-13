@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFile>
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -118,6 +119,18 @@ public:
     // disabled. loadConfig/saveConfig round-trip these; the CLI flags in
     // main.cpp read them for their default and persist any override.
     quint16 prometheusPort() const { return m_prometheusPort; }
+
+    // Open a per-poll log file. Written one row per gpusChanged tick,
+    // one line per GPU, CSV or JSON Lines by extension (`.jsonl` → JSON,
+    // anything else → CSV). Appends if the file exists; a header row is
+    // written to a brand-new CSV. Pass an empty path to close. Returns
+    // the error text, empty on success.
+    QString openLog(const QString &path);
+
+    // History: last ~15 min of temp/util/power/mem per GPU, so the
+    // History popup can show a longer window than the on-card sparkline.
+    // One sample per gpusChanged tick, ring-buffered (≈15 min at 1 Hz).
+    Q_INVOKABLE QVariantList history(const QString &uuid) const;
     QString prometheusListen() const { return m_prometheusListen; }
     void setPrometheusConfig(quint16 port, const QString &listen);
 
@@ -168,6 +181,16 @@ private:
     // Prometheus settings. loadConfig overwrites these from disk; main.cpp
     // reads them to decide whether to spin up PrometheusServer.
     quint16 m_prometheusPort = 0;
+    QFile m_logFile;
+    bool m_logIsJson = false;
+
+    // Per-UUID long-history ring (separate from the on-card sparkline
+    // history above). Each sample is {t,temp,util,power,memUsed}.
+    // QHash of QVariantList is easy to hand through a Q_INVOKABLE
+    // return without any wrapping.
+    static constexpr int kLongHistoryMax = 15 * 60;  // 15 min at 1 Hz
+    QHash<QString, QVariantList> m_longHistory;
+    void appendLongHistory();
     QString m_prometheusListen = QStringLiteral("127.0.0.1");
     QSet<QString> m_alertingUuids;
 

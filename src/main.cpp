@@ -33,6 +33,14 @@ void playAlertSound() {
         QProcess::startDetached("paplay", {"/usr/share/sounds/freedesktop/stereo/bell.oga"});
 }
 
+// Softer "all clear" chime used when every alerting card drops back
+// below its threshold. Picks a quieter freedesktop event so a walk-away
+// user hears the resolution without being startled by a warning tone.
+void playClearedSound() {
+    if (!QProcess::startDetached("canberra-gtk-play", {"-i", "complete"}))
+        QProcess::startDetached("paplay", {"/usr/share/sounds/freedesktop/stereo/complete.oga"});
+}
+
 // One sync nvidia-smi call, parsed. Used by --oneshot and --json so the
 // scripting path doesn't need a window or an event loop.
 QVariantList oneshotLocalPoll(QString *errorOut) {
@@ -93,7 +101,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QGuiApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.16.2");
+    QCoreApplication::setApplicationVersion("0.17.0");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -117,11 +125,16 @@ int main(int argc, char *argv[]) {
                     "Use 'any' to listen on every interface (no auth — "
                     "only safe behind a firewall or reverse proxy)."),
         "address", "127.0.0.1");
+    QCommandLineOption logOpt("log",
+        QObject::tr("Append one row per GPU per poll to <file>. Chooses "
+                    "JSON Lines for .json/.jsonl and CSV otherwise."),
+        "file");
     parser.addOption(oneshotOpt);
     parser.addOption(jsonOpt);
     parser.addOption(quietOpt);
     parser.addOption(promPortOpt);
     parser.addOption(promListenOpt);
+    parser.addOption(logOpt);
     // Parse against argv manually, since no QCoreApplication exists yet.
     QStringList args;
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
@@ -134,7 +147,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.16.2");
+    app.setApplicationVersion("0.17.0");
     const bool quiet = parser.isSet(quietOpt);
 
     // Matches the window to gpuwatch.desktop, so the compositor (Wayland app_id)
@@ -170,6 +183,12 @@ int main(int argc, char *argv[]) {
     if (promOverride)
         backend.setPrometheusConfig(promPort, promListen);
 
+    if (parser.isSet(logOpt)) {
+        const QString err = backend.openLog(parser.value(logOpt));
+        if (!err.isEmpty())
+            qWarning("gpuwatch: --log failed: %s", qPrintable(err));
+    }
+
     std::unique_ptr<PrometheusServer> promServer;
     if (promPort > 0) {
         promServer = std::make_unique<PrometheusServer>(&backend);
@@ -186,6 +205,17 @@ int main(int argc, char *argv[]) {
                      [&backend](const QString &, const QString &, double, double) {
                          if (!backend.audibleAlertsMuted())
                              playAlertSound();
+                     });
+    // Softer "all clear" chime when the final alerting card drops back
+    // under its threshold. anyAlerting() is already the aggregated
+    // state, so this fires once per resolved event, not once per card.
+    bool wasAlerting = false;
+    QObject::connect(&backend, &Backend::alertStateChanged, &app,
+                     [&backend, &wasAlerting]() {
+                         const bool now = backend.anyAlerting();
+                         if (wasAlerting && !now && !backend.audibleAlertsMuted())
+                             playClearedSound();
+                         wasAlerting = now;
                      });
     backend.start();
 
