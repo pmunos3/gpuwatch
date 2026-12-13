@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Shapes
 
 ApplicationWindow {
     id: win
@@ -57,6 +58,7 @@ ApplicationWindow {
     Shortcut { sequence: "T"; onActivated: thresholds.opened ? thresholds.close() : thresholds.open() }
     Shortcut { sequence: "H"; onActivated: hostsPopup.opened ? hostsPopup.close() : hostsPopup.open() }
     Shortcut { sequence: "G"; onActivated: historyPopup.opened ? historyPopup.close() : historyPopup.open() }
+    Shortcut { sequence: "A"; onActivated: aboutPopup.opened ? aboutPopup.close() : aboutPopup.open() }
     Shortcut { sequence: "M"; onActivated: backend.audibleAlertsMuted = !backend.audibleAlertsMuted }
 
     Item {
@@ -68,6 +70,57 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.margins: 16
             spacing: 12
+
+            // Title bar: app name + live wall clock + version pill.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Label {
+                    text: "GPU Watch"
+                    font.pixelSize: 22
+                    font.bold: true
+                    color: theme.accent
+                }
+                // Wall clock, ticked by a 1 Hz Timer. The space of
+                // "Updated HH:MM:SS" would cover this, but a steady
+                // clock is nicer when the stream briefly stalls.
+                Label {
+                    id: wallClock
+                    text: Qt.formatDateTime(new Date(), "ddd MMM d  HH:mm:ss")
+                    color: win.subtleFg
+                    font.pixelSize: 13
+                    Timer {
+                        interval: 1000; repeat: true; running: true
+                        onTriggered: wallClock.text =
+                            Qt.formatDateTime(new Date(), "ddd MMM d  HH:mm:ss")
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                // Version pill in the top-right. Clicking opens About.
+                Rectangle {
+                    radius: height / 2
+                    color: Qt.darker(theme.accent, 2.0)
+                    border.color: theme.accent
+                    border.width: 1
+                    implicitWidth: vlbl.implicitWidth + 16
+                    implicitHeight: vlbl.implicitHeight + 6
+                    Label {
+                        id: vlbl
+                        anchors.centerIn: parent
+                        text: "v" + backend.appVersion
+                        color: theme.accent
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: aboutPopup.open()
+                    }
+                }
+            }
 
             // Status bar: paused / last update / any error.
             RowLayout {
@@ -491,6 +544,165 @@ ApplicationWindow {
     // Each spinbox shows the card's current override (or the default if none),
     // and changes take effect at once.
     Popup {
+        id: aboutPopup
+        objectName: "aboutPopup"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 0
+        width: 460
+        implicitHeight: aboutColumn.implicitHeight + 40
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.accent
+            border.width: 2
+            radius: theme.radius
+            // Very subtle inner shadow via a nested rect gradient so it
+            // reads as a floating card rather than a flat overlay.
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: parent.radius - 1
+                color: "transparent"
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.03) }
+                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.12) }
+                }
+            }
+        }
+        ColumnLayout {
+            id: aboutColumn
+            anchors.fill: parent
+            anchors.margins: 24
+            spacing: 14
+
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 20
+
+                // Animated GPU fan. One Shape with seven swept blades;
+                // a RotationAnimator spins the whole Shape. Speed ramps
+                // with the hottest card's utilization so it reads as a
+                // live component, not a logo.
+                Rectangle {
+                    width: 100; height: 100; radius: 50
+                    color: Qt.darker(theme.background, 1.3)
+                    border.color: theme.accent; border.width: 2
+                    Shape {
+                        id: fan
+                        anchors.centerIn: parent
+                        width: 76; height: 76
+                        antialiasing: true
+                        property real hottestUtil: {
+                            let u = 10
+                            for (let i = 0; i < backend.gpus.length; ++i)
+                                u = Math.max(u, backend.gpus[i].utilGpuPct || 0)
+                            return u
+                        }
+                        RotationAnimation on rotation {
+                            from: 0; to: 360
+                            duration: Math.max(600, 4000 - fan.hottestUtil * 30)
+                            loops: Animation.Infinite
+                            running: !backend.paused
+                        }
+                        // Seven triangular blades radiating from the
+                        // hub, drawn as one Canvas rather than many
+                        // ShapePath children (Shape+Repeater needs an
+                        // Item delegate; Canvas sidesteps the whole
+                        // dance). The Shape wrapper is kept purely so
+                        // the RotationAnimation has a single rotating
+                        // target.
+                        Canvas {
+                            anchors.fill: parent
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.reset()
+                                ctx.fillStyle = theme.accent
+                                for (let i = 0; i < 7; ++i) {
+                                    const a0 = (i * 51.4 - 10) * Math.PI / 180
+                                    const a1 = (i * 51.4 + 20) * Math.PI / 180
+                                    ctx.beginPath()
+                                    ctx.moveTo(38, 38)
+                                    ctx.lineTo(38 + 32 * Math.cos(a0),
+                                               38 + 32 * Math.sin(a0))
+                                    ctx.lineTo(38 + 32 * Math.cos(a1),
+                                               38 + 32 * Math.sin(a1))
+                                    ctx.closePath()
+                                    ctx.fill()
+                                }
+                            }
+                        }
+                        // Hub.
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 16; height: 16; radius: 8
+                            color: Qt.darker(theme.background, 1.6)
+                            border.color: theme.accent; border.width: 1
+                        }
+                    }
+                }
+                ColumnLayout {
+                    spacing: 2
+                    Label {
+                        text: "GPU Watch"
+                        font.pixelSize: 26
+                        font.bold: true
+                        color: theme.accent
+                    }
+                    Label {
+                        text: qsTr("Version %1").arg(backend.appVersion)
+                        font.pixelSize: 13
+                        color: win.subtleFg
+                    }
+                    Label {
+                        text: qsTr("A live per-GPU window for NVIDIA, Intel and AMD cards.")
+                        font.pixelSize: 11
+                        color: win.subtleFg
+                        wrapMode: Text.WordWrap
+                        Layout.preferredWidth: 240
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: Qt.rgba(1, 1, 1, 0.08)
+            }
+
+            GridLayout {
+                columns: 2
+                columnSpacing: 20
+                rowSpacing: 4
+                Layout.alignment: Qt.AlignHCenter
+                Label { text: qsTr("Author");    color: win.subtleFg; font.pixelSize: 11 }
+                Label { text: "pmunos3";          color: theme.accent; font.pixelSize: 11; font.bold: true }
+                Label { text: qsTr("Project");   color: win.subtleFg; font.pixelSize: 11 }
+                Label { text: "github.com/pmunos3/gpuwatch"; color: theme.accent; font.pixelSize: 11 }
+                Label { text: qsTr("License");   color: win.subtleFg; font.pixelSize: 11 }
+                Label { text: "MIT";              color: theme.accent; font.pixelSize: 11 }
+                Label { text: qsTr("Built with");color: win.subtleFg; font.pixelSize: 11 }
+                Label { text: "Qt 6 · QML · C++"; color: theme.accent; font.pixelSize: 11 }
+            }
+
+            Label {
+                Layout.alignment: Qt.AlignHCenter
+                text: qsTr("Co-developed with Claude")
+                font.pixelSize: 10
+                font.italic: true
+                color: win.subtleFg
+            }
+
+            Button {
+                Layout.alignment: Qt.AlignHCenter
+                text: qsTr("Close")
+                onClicked: aboutPopup.close()
+                Material.roundedScale: theme.radius
+            }
+        }
+    }
+
+    Popup {
         id: historyPopup
         objectName: "historyPopup"
         anchors.centerIn: Overlay.overlay
@@ -882,6 +1094,7 @@ ApplicationWindow {
                     { keys: "T", action: qsTr("Temperature thresholds") },
                     { keys: "H", action: qsTr("Hosts") },
                     { keys: "G", action: qsTr("History (last 15 min)") },
+                    { keys: "A", action: qsTr("About gpuwatch") },
                     { keys: "M", action: qsTr("Mute or unmute the alert sound") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

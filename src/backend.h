@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QHash>
 #include <QList>
@@ -22,6 +23,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList gpus READ gpus NOTIFY gpusChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QString lastUpdated READ lastUpdated NOTIFY lastUpdatedChanged)
+    // Exposed so QML can show the version pill + About dialog without
+    // reading QCoreApplication::applicationVersion via a context setter.
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
     // Silences the audible beep on a temperature alert. Desktop
     // notification and the red card border still fire — this only mutes
@@ -40,6 +44,7 @@ public:
     QVariantList gpus() const { return m_gpus; }
     QString error() const { return m_error; }
     QString lastUpdated() const { return m_lastUpdated; }
+    QString appVersion() const { return QCoreApplication::applicationVersion(); }
     bool paused() const { return m_paused; }
     void setPaused(bool paused);
 

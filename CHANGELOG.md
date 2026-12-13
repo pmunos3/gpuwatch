@@ -13,6 +13,24 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.1 — 2026-12-13
+
+- **Title header** at the top of the window: "GPU Watch" in the
+  accent colour, a live wall clock to its right (ticked once a
+  second), and a rounded version pill in the top-right corner
+  showing `v0.17.1`. The pill is clickable and opens the About
+  dialog.
+- **About dialog** (keyboard shortcut **A**, or click the version
+  pill). Shows the app title, version, one-line tagline, an
+  animated spinning fan (seven-blade Canvas, speed scales with
+  the hottest card's utilization so it reads as a live component
+  not a logo), a facts grid (author, project URL, license, build
+  stack) and a "Co-developed with Claude" footer.
+- Help-shortcuts overlay regenerated to include **A** —
+  nine shortcuts total.
+- New `Backend::appVersion` Q_PROPERTY so QML reads
+  `QCoreApplication::applicationVersion` without a context setter.
+
 ## 0.17.0 — 2026-12-13
 
 - **History popup** (**G** / shortcut overlay). A full-size dialog
