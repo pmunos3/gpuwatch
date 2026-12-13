@@ -13,6 +13,12 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.18.3 — 2026-12-13
+
+- About dialog now shows the author alias **omega23gamma**
+  (previously `pmunos3`). The project URL is unchanged — the
+  repo still lives at `github.com/pmunos3/gpuwatch`.
+
 ## 0.18.2 — 2026-12-13
 
 - **Window visibility now survives an upgrade restart.** When the

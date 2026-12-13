@@ -786,7 +786,7 @@ ApplicationWindow {
                 rowSpacing: 4
                 Layout.alignment: Qt.AlignHCenter
                 Label { text: qsTr("Author");    color: win.subtleFg; font.pixelSize: 11 }
-                Label { text: "pmunos3";          color: theme.accent; font.pixelSize: 11; font.bold: true }
+                Label { text: "omega23gamma";     color: theme.accent; font.pixelSize: 11; font.bold: true }
                 Label { text: qsTr("Project");   color: win.subtleFg; font.pixelSize: 11 }
                 Label { text: "github.com/pmunos3/gpuwatch"; color: theme.accent; font.pixelSize: 11 }
                 Label { text: qsTr("License");   color: win.subtleFg; font.pixelSize: 11 }
