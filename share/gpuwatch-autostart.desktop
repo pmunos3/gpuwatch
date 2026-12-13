@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GPU Watch (tray)
+Comment=GPU Watch tray-only daemon; alerts fire without the main window.
+Exec=gpuwatch --quiet
+Icon=gpuwatch
+Terminal=false
+Categories=Utility;
+StartupWMClass=gpuwatch
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

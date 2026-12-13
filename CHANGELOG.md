@@ -13,6 +13,23 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.12.0 — 2026-12-13
+
+- AppImage releases. Every `v*` tag now triggers a GitHub Actions job
+  that builds one self-contained AppImage on Ubuntu 24.04 and attaches
+  it to the Release, so users on any glibc-based Linux can download a
+  single file, `chmod +x`, and run — no Qt install, no package
+  manager. nvidia-smi is NOT bundled (it ships with the NVIDIA driver;
+  the AppImage has nothing to poll without it).
+- Tray-only daemon install. The package now ships a systemd user unit
+  (`/usr/lib/systemd/user/gpuwatch.service`) that runs `gpuwatch
+  --quiet` and is tied to `graphical-session.target`, so temperature
+  alerts can fire without the main window being open. An XDG
+  autostart `.desktop` is also installed (under
+  `/usr/share/gpuwatch/`) for session managers that don't drive
+  `systemctl --user`. Documented in the README under "Run at login".
+- Cleaned the placeholder `Comment=` in the .desktop file.
+
 ## 0.11.0 — 2026-12-13
 
 - Per-GPU sparkline strip. Each card draws a rolling 60-second chart of

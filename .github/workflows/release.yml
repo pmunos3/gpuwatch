@@ -1,0 +1,124 @@
+name: Release
+
+# Fires when a `v*` tag is pushed. Builds a single self-contained AppImage
+# that runs on any reasonably modern glibc-based Linux distro, and attaches
+# it to the GitHub Release the tag already created (manually or via
+# `gh release create`). nvidia-smi is NOT bundled — it ships with the
+# NVIDIA driver and users already have it if they can use the app.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to attach the AppImage to (e.g. v0.12.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    name: Build AppImage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Qt 6, build tools, and the SQL driver libs
+        # Qt 6.4+ from the Ubuntu 24.04 archive covers the Qt Quick Controls
+        # Material + Qt.labs.platform features gpuwatch uses.
+        # Qt ships SQL driver plugins (sqldrivers/libqsql*.so) that link to
+        # Firebird/MySQL/ODBC/PostgreSQL client libs. gpuwatch itself uses
+        # none of them, but linuxdeploy-plugin-qt tries to bundle every
+        # plugin it finds in the system Qt install and fails if a plugin's
+        # dynamic deps don't resolve. Installing the client libs is cheaper
+        # than hacking the plugin to skip them.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake build-essential pkg-config \
+            qt6-base-dev qt6-declarative-dev qt6-tools-dev \
+            qml6-module-qtquick qml6-module-qtquick-controls \
+            qml6-module-qtquick-layouts qml6-module-qtquick-templates \
+            qml6-module-qtqml qml6-module-qtqml-workerscript \
+            qml6-module-qt-labs-platform \
+            libqt6svg6 libgl1-mesa-dev libxkbcommon-dev \
+            libwayland-dev libdbus-1-dev \
+            qt6-wayland qml6-module-qtwayland-compositor \
+            libfbclient2 libmysqlclient21 libpq5 libodbc2 \
+            file fuse libfuse2t64 desktop-file-utils
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Install into AppDir
+        # `make install DESTDIR=...` puts the files under the DESTDIR using
+        # the configured prefix (/usr by default here), so the AppDir ends
+        # up with usr/bin, usr/share, usr/lib — the layout linuxdeploy wants.
+        run: |
+          DESTDIR="$PWD/AppDir" cmake --install build --prefix /usr
+          # Top-level symlinks and files AppImage's runtime expects.
+          cp AppDir/usr/share/applications/gpuwatch.desktop AppDir/gpuwatch.desktop
+          cp AppDir/usr/share/icons/hicolor/scalable/apps/gpuwatch.svg AppDir/gpuwatch.svg
+          ln -s gpuwatch.svg AppDir/.DirIcon
+          # AppRun comes from linuxdeploy; the plugin-qt step below handles it.
+
+      - name: Download linuxdeploy + Qt plugin
+        run: |
+          curl -fsSL -o linuxdeploy \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o linuxdeploy-plugin-qt \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy linuxdeploy-plugin-qt
+
+      - name: Build AppImage
+        env:
+          # linuxdeploy-plugin-qt scans the QML sources to discover which QML
+          # modules to bundle; point it at the QML we ship so no module is
+          # missed.
+          QML_SOURCES_PATHS: ${{ github.workspace }}/src
+          # OUTPUT names the final file.
+          OUTPUT: gpuwatch-${{ github.event.inputs.tag || github.ref_name }}-x86_64.AppImage
+          # Newer binutils emits `.relr.dyn` sections that linuxdeploy's
+          # bundled `strip` (from a 2018-era appimage-builder) doesn't
+          # understand and refuses to touch. Disable stripping so the build
+          # doesn't fail on perfectly good binaries. The AppImage is a few
+          # MB larger as a result; acceptable.
+          NO_STRIP: '1'
+          # Bundle both X11 and Wayland platform plugins so the AppImage
+          # runs on either stack. On Debian/Ubuntu Qt names them
+          # `libqwayland-generic.so` + `libqwayland-egl.so`; on Arch and
+          # Fedora it's just `libqwayland.so`. The plugin skips names it
+          # can't find, so listing all three is harmless.
+          EXTRA_PLATFORM_PLUGINS: 'libqwayland-generic.so;libqwayland-egl.so;libqwayland.so'
+          LDAI_UPDATE_INFORMATION: 'gh-releases-zsync|pmunos3|gpuwatch|latest|gpuwatch-*-x86_64.AppImage.zsync'
+        run: |
+          # Run them through their --appimage-extract-and-run flag so the
+          # Ubuntu runner (which lacks FUSE2 by default) can execute them.
+          ./linuxdeploy --appimage-extract-and-run \
+            --appdir AppDir \
+            --plugin qt \
+            --output appimage \
+            --desktop-file AppDir/usr/share/applications/gpuwatch.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/gpuwatch.svg
+
+      - name: Smoke-test the AppImage
+        # Prove the bundle starts and prints its version. Runs offscreen so
+        # the CI runner needs no display.
+        run: |
+          chmod +x gpuwatch-*-x86_64.AppImage
+          QT_QPA_PLATFORM=offscreen ./gpuwatch-*-x86_64.AppImage --version
+
+      - name: Attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          # `gh release upload --clobber` overwrites a prior asset with the
+          # same name, so re-running this workflow on the same tag just
+          # refreshes the AppImage without manual cleanup.
+          gh release upload "$TAG" gpuwatch-*-x86_64.AppImage --clobber

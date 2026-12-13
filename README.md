@@ -103,6 +103,32 @@ Settings live in `~/.config/gpuwatch/config.json`.
 
 ## Install
 
+### AppImage (any glibc-based Linux)
+
+Each release attaches a single self-contained AppImage that runs on any
+reasonably modern Linux distro — no Qt install, no package manager:
+
+```sh
+wget https://github.com/pmunos3/gpuwatch/releases/latest/download/gpuwatch-vX.Y.Z-x86_64.AppImage
+chmod +x gpuwatch-*.AppImage
+./gpuwatch-*.AppImage
+```
+
+The AppImage does **not** bundle `nvidia-smi` (that ships with the
+NVIDIA driver). If `nvidia-smi` isn't on your `PATH`, gpuwatch has
+nothing to poll.
+
+On some bleeding-edge Wayland compositors the bundled Qt Wayland
+plugin may not match what your compositor speaks. If the AppImage
+aborts on launch under Wayland, force the X11 plugin (runs through
+Xwayland):
+
+```sh
+QT_QPA_PLATFORM=xcb ./gpuwatch-*.AppImage
+```
+
+### Arch / Omarchy
+
 `gpuwatch` ships in `omarchy-pkgs` once released; until then, build and
 install it into your user prefix:
 
@@ -144,6 +170,36 @@ item just stays hidden.
 - Right-click: **Show window**, **Pause polling** (checkable), **Quit**.
 - Tooltip: one line per GPU with its name, utilization, memory,
   temperature, power, fan speed, UUID, S/N, and PCI slot.
+
+## Run at login
+
+Temperature alerts only fire while the app is running, so most people
+want it started with the desktop session. Two ways, pick whichever
+your desktop honors:
+
+**systemd user unit** (recommended on most distros):
+
+```sh
+# One-time enable; the unit calls `gpuwatch --quiet` (tray + alerts, no window)
+systemctl --user enable --now gpuwatch.service
+# Check it's up
+systemctl --user status gpuwatch.service
+```
+
+The unit ships at `/usr/lib/systemd/user/gpuwatch.service` (distro
+package) or `~/.local/lib/systemd/user/gpuwatch.service` (user install).
+
+**XDG autostart** (if your session doesn't run `systemctl --user`):
+
+```sh
+# Copy the autostart .desktop into your personal autostart directory
+mkdir -p ~/.config/autostart
+cp /usr/share/gpuwatch/gpuwatch-autostart.desktop ~/.config/autostart/
+```
+
+Either way, the window stays closed on login — the tray icon appears
+and alerts pop as desktop notifications. Open the window from the
+tray when you want to look at it.
 
 ## Develop
 

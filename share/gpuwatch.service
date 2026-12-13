@@ -1,0 +1,18 @@
+[Unit]
+# Runs gpuwatch as a tray-only daemon so temperature alerts fire even when
+# the main window is closed. Hooked to the graphical session so it starts
+# with the desktop and stops when the session ends, not at boot.
+Description=GPU Watch (tray-only)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+# Relies on PATH, so it works whether gpuwatch is in /usr/bin (distro
+# package), /usr/local/bin (make install), or ~/.local/bin (user install).
+ExecStart=gpuwatch --quiet
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

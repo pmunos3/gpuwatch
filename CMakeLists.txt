@@ -38,3 +38,11 @@ install(TARGETS gpuwatch RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/gpuwatch.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/gpuwatch.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/gpuwatch)
+
+# Tray-only daemon artifacts. The systemd user unit is the preferred way to
+# start gpuwatch --quiet with the desktop session; the XDG autostart .desktop
+# is a fallback for sessions that don't run `systemctl --user`. Both call
+# `gpuwatch --quiet` (tray + alerts, no window); enable whichever one the
+# user's desktop honors.
+install(FILES share/gpuwatch.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
+install(FILES share/gpuwatch-autostart.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/gpuwatch)

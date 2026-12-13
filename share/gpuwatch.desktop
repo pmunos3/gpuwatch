@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=GPU Watch
-Comment=One line on what it does
+Comment=Live per-GPU nvidia-smi window, with alerts and remote hosts.
 Exec=gpuwatch %f
 Icon=gpuwatch
 Terminal=false
