@@ -13,6 +13,13 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.6 — 2026-12-13
+
+- Show the running version in the tray tooltip header — hovering
+  over the tray icon now reads "GPU Watch v0.17.6" above the
+  per-GPU lines, so an at-a-glance check doesn't need the About
+  dialog.
+
 ## 0.17.5 — 2026-12-13
 
 - Fix tray persistence: the app now stays running after the main

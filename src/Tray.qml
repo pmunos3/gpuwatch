@@ -21,9 +21,10 @@ SystemTrayIcon {
 
     tooltip: {
         const g = backend.gpus
+        const header = qsTr("GPU Watch") + " v" + backend.appVersion
         if (g.length === 0)
-            return qsTr("GPU Watch")
-        return g.map(function (row) {
+            return header
+        return header + "\n" + g.map(function (row) {
             const alertMark = row.tempAlert ? "⚠ " : ""
             const fanPart = row.fan && row.fan.length > 0 ? " · " + qsTr("Fan %1").arg(fmt(row.fan)) : ""
             return alertMark + "#" + row.index + " " + row.name
