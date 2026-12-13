@@ -294,6 +294,46 @@ private slots:
         qputenv("PATH", origPath);
     }
 
+    void parsesIntelGpuTopFrame() {
+        // One real `intel_gpu_top -J` frame captured from an i5-6500 HD 530
+        // iGPU. Confirms we pull utilization from engines.Render/3D.busy,
+        // power from power.GPU, and frequency from frequency.actual —
+        // without being tripped up by the nested `clients` and `engines.*`
+        // sub-objects.
+        const QByteArray frame = R"({
+            "period": {"duration": 12.19, "unit": "ms"},
+            "frequency": {"requested": 350.0, "actual": 475.5, "unit": "MHz"},
+            "interrupts": {"count": 327.98, "unit": "irq/s"},
+            "rc6": {"value": 73.88, "unit": "%"},
+            "power": {"GPU": 2.75, "Package": 32.28, "unit": "W"},
+            "imc-bandwidth": {"reads": 1774, "writes": 190, "unit": "MiB/s"},
+            "engines": {
+                "Render/3D": {"busy": 42.5, "sema": 0.0, "wait": 0.0, "unit": "%"},
+                "Blitter": {"busy": 0.0, "sema": 0.0, "wait": 0.0, "unit": "%"},
+                "Video": {"busy": 0.0, "sema": 0.0, "wait": 0.0, "unit": "%"},
+                "VideoEnhance": {"busy": 0.0, "sema": 0.0, "wait": 0.0, "unit": "%"}
+            },
+            "clients": {}
+        })";
+        const QVariantList rows = Backend::parseIntelGpuTop(frame);
+        QCOMPARE(rows.size(), 1);
+        const QVariantMap row = rows.first().toMap();
+        QCOMPARE(row.value("name").toString(), QString("Intel iGPU"));
+        QCOMPARE(row.value("utilGpuPct").toDouble(), 42.5);
+        QCOMPARE(row.value("utilGpu").toString(), QString("43 %"));
+        QCOMPARE(row.value("power").toString(), QString("2.75 W"));
+        QCOMPARE(row.value("freqMhz").toDouble(), 475.5);
+        // Fields the iGPU can't report should stay as N/A sentinels, not 0.
+        QCOMPARE(row.value("memoryTotal").toString(), QString("[N/A]"));
+        QCOMPARE(row.value("serial").toString(), QString("[N/A]"));
+    }
+
+    void intelGpuTopRejectsGarbage() {
+        // Malformed JSON → empty list (not a crash, not a bogus row).
+        QCOMPARE(Backend::parseIntelGpuTop(QByteArray("{not: json}")).size(), 0);
+        QCOMPARE(Backend::parseIntelGpuTop(QByteArray()).size(), 0);
+    }
+
     void parsesComputeAppsCsv() {
         // Compute-apps CSV: gpu_uuid, pid, process_name, used_memory.
         const QString csv =

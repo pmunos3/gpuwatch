@@ -8,7 +8,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-class GpuSource;
+#include "gpusource.h"
 
 // Polls one or more nvidia-smi sources once a second and exposes the merged
 // rows. The first source is always the local machine; extra sources come from
@@ -66,10 +66,18 @@ public:
 
     static QVariantList parseCsv(const QString &csv, QString *error = nullptr);
     static QVariantList parseComputeApps(const QString &csv);
+    // Parse one frame of `intel_gpu_top -J` into the normalized row schema.
+    // Returns a single-row list (one iGPU per frame) or empty on failure.
+    static QVariantList parseIntelGpuTop(const QByteArray &frameJson);
 
     // Default args used for every source. The caller (tests) can override via
     // setCommand; sources built from config use these.
     static QStringList defaultQueryArgs();
+
+    // Vendor GPUs this machine has usable tooling for (nvidia-smi for
+    // NVIDIA, intel_gpu_top for Intel, rocm-smi for AMD). Returns an empty
+    // list on a machine with none of them.
+    static QList<GpuSource::Vendor> detectLocalVendors();
 
 signals:
     void gpusChanged();

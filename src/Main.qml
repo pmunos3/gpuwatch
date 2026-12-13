@@ -248,7 +248,13 @@ ApplicationWindow {
                                         ? "  ·  " + qsTr("Fan %1").arg(win.fmt(modelData.fan)) : ""
                                     readonly property string alertPart: modelData.tempAlert
                                         ? "  ⚠ " + qsTr("> %1°C").arg(Math.round(modelData.threshold)) : ""
-                                    text: win.fmt(modelData.temperature) + "°C" + alertPart + "  ·  "
+                                    // Intel iGPUs don't report a temperature through
+                                    // intel_gpu_top; show an em-dash instead of
+                                    // "Not Reported°C".
+                                    readonly property string tempPart:
+                                        !modelData.temperature || modelData.temperature === "[N/A]"
+                                            ? "—" : (modelData.temperature + "°C")
+                                    text: tempPart + alertPart + "  ·  "
                                           + win.fmt(modelData.power) + fanPart
                                     color: modelData.tempAlert ? win.alertColor : theme.accent
                                     font.pixelSize: 15
@@ -331,11 +337,15 @@ ApplicationWindow {
                             // 60-second sparkline strip: temp, util, power.
                             // Hidden on brand-new cards (no history yet) so
                             // we don't paint three flat lines on first poll.
+                            // Any one of the three series having data is
+                            // enough to show the strip — Intel iGPUs have
+                            // no temp, so util/power alone qualify.
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 18
-                                visible: modelData.tempHistory !== undefined
-                                         && modelData.tempHistory.length > 1
+                                visible: (modelData.tempHistory && modelData.tempHistory.length > 1)
+                                         || (modelData.utilHistory && modelData.utilHistory.length > 1)
+                                         || (modelData.powerHistory && modelData.powerHistory.length > 1)
 
                                 Sparkline {
                                     label: qsTr("Temp")
@@ -344,6 +354,7 @@ ApplicationWindow {
                                     strokeColor: modelData.tempAlert ? win.alertColor : theme.accent
                                     minHint: 20
                                     maxHint: Math.max(85, modelData.threshold + 5)
+                                    visible: modelData.tempHistory && modelData.tempHistory.length > 1
                                 }
                                 Sparkline {
                                     label: qsTr("Util")
@@ -352,6 +363,7 @@ ApplicationWindow {
                                     strokeColor: theme.accent
                                     minHint: 0
                                     maxHint: 100
+                                    visible: modelData.utilHistory && modelData.utilHistory.length > 1
                                 }
                                 Sparkline {
                                     label: qsTr("Power")
@@ -360,6 +372,7 @@ ApplicationWindow {
                                     strokeColor: theme.accent
                                     minHint: 0
                                     maxHint: -1  // auto-fit
+                                    visible: modelData.powerHistory && modelData.powerHistory.length > 1
                                 }
                             }
 

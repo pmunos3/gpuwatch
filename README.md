@@ -114,9 +114,22 @@ chmod +x gpuwatch-*.AppImage
 ./gpuwatch-*.AppImage
 ```
 
-The AppImage does **not** bundle `nvidia-smi` (that ships with the
-NVIDIA driver). If `nvidia-smi` isn't on your `PATH`, gpuwatch has
-nothing to poll.
+The AppImage does **not** bundle `nvidia-smi` or `intel_gpu_top`
+(both ship with their respective drivers / `intel-gpu-tools`
+packages). gpuwatch auto-detects whichever vendor tools are on your
+`PATH` and polls them.
+
+### Supported GPU vendors
+
+| Vendor | Needs on `PATH`             | Privilege                                                                  | Status |
+|--------|-----------------------------|----------------------------------------------------------------------------|--------|
+| NVIDIA | `nvidia-smi`                | none                                                                       | full   |
+| Intel  | `intel_gpu_top`             | `CAP_PERFMON` — passwordless `sudo` or `setcap cap_perfmon,cap_sys_admin+ep /usr/bin/intel_gpu_top` | metrics only (no temp, no VRAM — Intel iGPU doesn't expose them via this tool) |
+| AMD    | `rocm-smi` (v0.13.1)        | none                                                                       | coming |
+
+A mixed host (e.g. NVIDIA dGPU + Intel iGPU) shows both as separate
+cards under the same **local** section. SSH remote hosts remain
+NVIDIA-only in v0.13; Intel/AMD over SSH lands in v0.14.
 
 On some bleeding-edge Wayland compositors the bundled Qt Wayland
 plugin may not match what your compositor speaks. If the AppImage

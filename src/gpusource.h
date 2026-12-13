@@ -7,15 +7,26 @@
 #include <QTimer>
 #include <QVariantList>
 
-// One pollable source of nvidia-smi rows: the local nvidia-smi, or an
-// `ssh <alias> nvidia-smi ...` to another host. Backend owns a list of
-// these and merges their rows; each keeps its own subprocess, timer, and
-// reachability state so a flaky remote can't stall the whole view.
+// One pollable source of GPU rows from one vendor's tool, running locally
+// or `ssh <alias> ...` on another host. Backend owns a list of these and
+// merges their rows; each keeps its own subprocess, buffer, and
+// reachability state so a flaky vendor path or remote can't stall the
+// whole view.
 class GpuSource : public QObject {
     Q_OBJECT
 public:
     enum Status { Pending, Polling, Ok, Offline };
     Q_ENUM(Status)
+
+    // Vendor the source talks to. Different vendors mean different
+    // streaming commands, different parsers, and (for Intel in particular)
+    // different privilege requirements.
+    enum Vendor {
+        VendorNvidia,  // nvidia-smi: streams CSV via `-lms 1000`
+        VendorIntel,   // intel_gpu_top -J: streams JSON frames (needs CAP_PERFMON)
+        VendorAmd,     // rocm-smi -j in a shell loop (wired in v0.13.1)
+    };
+    Q_ENUM(Vendor)
 
     explicit GpuSource(QObject *parent = nullptr);
     ~GpuSource() override;
@@ -29,11 +40,14 @@ public:
     QString lastError() const { return m_lastError; }
     qint64 lastUpdatedMs() const { return m_lastUpdatedMs; }
 
-    // Local nvidia-smi — bundles the GPU query and the compute-apps query in
-    // one `sh -c` so processes land in the same poll as metrics.
-    void configureLocal(const QStringList &queryArgs);
-    // `ssh ... nvidia-smi <query>; nvidia-smi --query-compute-apps=...`.
-    void configureSsh(const QString &alias, const QStringList &queryArgs);
+    // Local vendor source. For NVIDIA, bundles the GPU query and the
+    // compute-apps query into one `sh -c` so processes land in the same
+    // poll as metrics. For Intel, runs `intel_gpu_top -J` under `sudo -n`
+    // because perf counters need CAP_PERFMON; users who don't want sudo
+    // can `setcap cap_perfmon,cap_sys_admin+ep /usr/bin/intel_gpu_top`.
+    void configureLocal(Vendor vendor, const QStringList &queryArgs = {});
+    // SSH to another host and run the vendor's command remotely.
+    void configureSsh(Vendor vendor, const QString &alias, const QStringList &queryArgs = {});
     // Direct override, used by the test suite.
     void setCommand(const QString &program, const QStringList &args);
     void setId(const QString &id) { m_id = id; }
@@ -51,17 +65,23 @@ signals:
 private:
     void startProcess();
     void onReadyRead();
+    // NVIDIA streaming: demultiplexes G|/P| tagged lines.
     void processLine(const QByteArray &line);
     void flushGpuIteration();
     void flushProcIteration();
+    // Intel streaming: intel_gpu_top -J emits a JSON array of frames; we
+    // split at object boundaries and parse each full frame.
+    void processIntelJson(const QByteArray &chunk);
     void processBatch(const QString &gpuPart, const QString &procPart);  // one-shot fallback
     void emitWithProcs(QVariantList rows);
     void onFinished(int code, QProcess::ExitStatus status);
     void onWatchdog();
     void setStatus(Status s);
+    static QString vendorStreamCmd(Vendor v, const QStringList &queryArgs);
 
     QString m_id;
     QString m_displayName;
+    Vendor m_vendor = VendorNvidia;
     bool m_isLocal = true;
     QString m_sshAlias;
     QString m_program;
@@ -80,6 +100,11 @@ private:
     QString m_procHeader;
     QStringList m_procRowBuffer;
     QVariantList m_lastProcs;
+    // Intel JSON brace-counting state: intel_gpu_top -J emits a growing
+    // JSON array `[\n{...},\n{...},\n…`. We count brace nesting so a
+    // nested object inside a frame doesn't false-trigger a flush.
+    int m_jsonDepth = 0;
+    QByteArray m_jsonFrame;
     QVariantList m_rows;
     Status m_status = Pending;
     QString m_lastError;

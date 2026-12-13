@@ -13,6 +13,30 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.13.0 — 2026-12-13
+
+- Intel iGPU support. gpuwatch now auto-detects an Intel iGPU via
+  `/sys/class/drm/card*/device/vendor = 0x8086` and streams
+  `intel_gpu_top -J` as a second card on the same host — alongside any
+  NVIDIA cards, under the same host section. Shows GPU utilization
+  (from `engines.Render/3D.busy`), power draw (`power.GPU`),
+  frequency, and a live sparkline strip.
+- Multi-vendor architecture. `GpuSource` gained a `Vendor` enum
+  (Nvidia/Intel/Amd) and a vendor-aware streaming command path, so
+  one host can run multiple vendor streams in parallel without
+  touching the rendered row schema. AMD (`rocm-smi -j`) is wired
+  through this abstraction and lands in v0.13.1.
+- Honest N/A rendering. Cards that genuinely don't report a field
+  (Intel iGPU has no on-die temperature, no VRAM) show an em-dash or
+  "Not Reported" instead of fake zeros; sparklines whose series would
+  be flat at zero are hidden entirely.
+- `intel_gpu_top` needs CAP_PERFMON. gpuwatch's streaming wrapper
+  tries `sudo -n` first and falls back to running the binary
+  directly, so users who set `cap_perfmon,cap_sys_admin+ep` via
+  `setcap` on the binary get driverless operation. SSH-remote Intel
+  reading lands in v0.14 with per-host vendor probing.
+- 2 new test cases for the Intel JSON frame parser — 30 cases total.
+
 ## 0.12.0 — 2026-12-13
 
 - AppImage releases. Every `v*` tag now triggers a GitHub Actions job

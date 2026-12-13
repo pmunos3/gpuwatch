@@ -27,6 +27,71 @@ QStringList Backend::defaultQueryArgs() {
     };
 }
 
+QVariantList Backend::parseIntelGpuTop(const QByteArray &frameJson) {
+    // Parses one `intel_gpu_top -J` frame into a single normalized row.
+    // The frame is a JSON object with nested `period`, `frequency`, `power`,
+    // `engines` sections. We lift `engines.Render/3D.busy` as the GPU
+    // utilization and `power.GPU` as the draw. Intel iGPU has no
+    // temperature here (intel_gpu_top doesn't expose one), no serial, no
+    // VRAM (shared with system RAM), and no fan: those stay "Not Reported"
+    // / empty so the shared QML renderer draws them as N/A without
+    // sparklines misreading zeros as real samples.
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(frameJson, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return {};
+    const QJsonObject obj = doc.object();
+
+    QVariantMap row;
+    row["index"] = 0;
+    row["name"] = QStringLiteral("Intel iGPU");
+    row["temperature"] = QString();
+    row["tempCelsius"] = 0.0;
+    row["power"] = QString();
+    row["memoryTotal"] = QStringLiteral("[N/A]");
+    row["memoryTotalMiB"] = 0;
+    row["memoryUsed"] = QStringLiteral("[N/A]");
+    row["memoryUsedMiB"] = 0;
+    row["memoryFree"] = QStringLiteral("[N/A]");
+    row["memoryReserved"] = QStringLiteral("[N/A]");
+    row["utilMemory"] = QStringLiteral("[N/A]");
+    row["utilGpu"] = QStringLiteral("0 %");
+    row["utilGpuPct"] = 0.0;
+    row["uuid"] = QString();    // set by GpuSource::processIntelJson
+    row["serial"] = QStringLiteral("[N/A]");
+    row["fan"] = QString();
+    row["fanPct"] = -1;
+    row["pci"] = QStringLiteral("[N/A]");
+
+    // GPU utilization from engines.Render/3D.busy. Intel also exposes
+    // Blitter/Video/VideoEnhance engines, but Render/3D is the one that
+    // tells you "is the iGPU busy with graphics". Could take the max of
+    // all four in the future; left as the simple read for now.
+    const QJsonObject engines = obj.value("engines").toObject();
+    const QJsonObject render = engines.value("Render/3D").toObject();
+    if (render.contains("busy")) {
+        const double pct = render.value("busy").toDouble();
+        row["utilGpuPct"] = pct;
+        row["utilGpu"] = QString("%1 %").arg(QString::number(pct, 'f', 0));
+    }
+
+    // Power draw from power.GPU (the iGPU's share of the package). Keep
+    // power.Package out: it includes CPU cores too and would mislead.
+    const QJsonObject power = obj.value("power").toObject();
+    if (power.contains("GPU")) {
+        const double watts = power.value("GPU").toDouble();
+        row["power"] = QString("%1 W").arg(QString::number(watts, 'f', 2));
+    }
+
+    // Frequency is interesting diagnostically; stash it but don't surface
+    // in the default columns yet. The schema has room for future UI.
+    const QJsonObject freq = obj.value("frequency").toObject();
+    if (freq.contains("actual"))
+        row["freqMhz"] = freq.value("actual").toDouble();
+
+    return {row};
+}
+
 QVariantList Backend::parseComputeApps(const QString &csv) {
     // Expected schema: gpu_uuid, pid, process_name, used_memory_mib
     // nvidia-smi with no running GPU processes prints just the header and
@@ -47,15 +112,63 @@ QVariantList Backend::parseComputeApps(const QString &csv) {
     return rows;
 }
 
+namespace {
+// Scan /sys/class/drm for GPU vendors we can talk to on the local box. Fast,
+// no subprocess spawn, works even without the vendor's CLI installed (so we
+// can still show a "needs intel-gpu-tools" error later if it's missing).
+// Returns the vendor hex ids found: 0x10de=NVIDIA, 0x1002=AMD, 0x8086=Intel.
+QSet<QString> drmVendorIds() {
+    QSet<QString> ids;
+    const QDir drm("/sys/class/drm");
+    const QStringList entries = drm.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString &e : entries) {
+        if (!e.startsWith("card") || e.contains('-'))
+            continue;  // skip renderD*, connector sub-entries
+        QFile f("/sys/class/drm/" + e + "/device/vendor");
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QString v = QString::fromUtf8(f.readLine()).trimmed().toLower();
+        if (!v.isEmpty()) ids.insert(v);
+    }
+    return ids;
+}
+
+bool haveCmd(const QString &program) {
+    return !QStandardPaths::findExecutable(program).isEmpty();
+}
+}  // namespace
+
+QList<GpuSource::Vendor> Backend::detectLocalVendors() {
+    const QSet<QString> ids = drmVendorIds();
+    QList<GpuSource::Vendor> out;
+    // NVIDIA: PCI id 0x10de AND nvidia-smi present. Keep nvidia-smi as the
+    // gatekeeper so a missing driver doesn't surface as a broken card.
+    if (ids.contains("0x10de") && haveCmd("nvidia-smi"))
+        out.append(GpuSource::VendorNvidia);
+    // Intel: iGPU + the i915 kernel driver's perf counters tool. The tool
+    // needs CAP_PERFMON — we discover that at stream time, not here.
+    if (ids.contains("0x8086") && haveCmd("intel_gpu_top"))
+        out.append(GpuSource::VendorIntel);
+    // AMD wiring lands in v0.13.1.
+    return out;
+}
+
 Backend::Backend(QObject *parent) : QObject(parent) {
-    // The local source is always present and always first. Extra SSH sources
-    // get appended from config.json in loadConfig().
-    auto *local = new GpuSource(this);
-    local->setId("local");
-    local->setDisplayName(tr("local"));
-    local->configureLocal(defaultQueryArgs());
-    connectSource(local);
-    m_sources.append(local);
+    // One local source per vendor the box actually has. If none are
+    // detected we still add a NVIDIA source — the user may be on a box
+    // where nvidia-smi arrives through a PATH update after launch, and
+    // the source's "offline" state tells the UI to say so.
+    QList<GpuSource::Vendor> vendors = detectLocalVendors();
+    if (vendors.isEmpty())
+        vendors.append(GpuSource::VendorNvidia);
+    for (GpuSource::Vendor v : vendors) {
+        auto *src = new GpuSource(this);
+        src->setDisplayName(tr("local"));
+        src->configureLocal(v, v == GpuSource::VendorNvidia ? defaultQueryArgs()
+                                                             : QStringList{});
+        connectSource(src);
+        m_sources.append(src);
+    }
 
     loadConfig();
 }
@@ -98,10 +211,10 @@ void Backend::setConfigPath(const QString &path) {
     m_configPath = path;
     m_thresholds.clear();
     // Tear down any SSH sources that came from the previous config, then
-    // reload. Local source (index 0) stays.
-    while (m_sources.size() > 1) {
-        GpuSource *s = m_sources.takeLast();
-        delete s;
+    // reload. Local sources (one per detected vendor) stay.
+    for (int i = m_sources.size() - 1; i >= 0; --i) {
+        if (!m_sources[i]->isLocal())
+            delete m_sources.takeAt(i);
     }
     loadConfig();
     emit hostsChanged();
@@ -201,7 +314,11 @@ void Backend::aggregate() {
                 const QString uuid = row.value("uuid").toString();
                 if (!uuid.isEmpty()) {
                     History &h = m_history[uuid];
-                    h.temps.append(row.value("tempCelsius").toDouble());
+                    // Skip the temp sample when the vendor doesn't report one
+                    // (Intel iGPU). An empty history keeps the Sparkline from
+                    // drawing a flat line at zero.
+                    const double t = row.value("tempCelsius").toDouble();
+                    if (t > 0.0) h.temps.append(t);
                     h.utils.append(row.value("utilGpuPct").toDouble());
                     // power.draw comes as "123.45 W" — strip to double.
                     const QString pStr = row.value("power").toString();
@@ -322,7 +439,9 @@ GpuSource *Backend::addSshSource(const QString &alias, const QString &displayNam
     auto *src = new GpuSource(this);
     src->setId("ssh:" + alias);
     src->setDisplayName(displayName.isEmpty() ? alias : displayName);
-    src->configureSsh(alias, defaultQueryArgs());
+    // SSH remote hosts stay NVIDIA-only in v0.13.0. Per-vendor remote
+    // probing lands when the config gains an explicit `vendors` array.
+    src->configureSsh(GpuSource::VendorNvidia, alias, defaultQueryArgs());
     connectSource(src);
     m_sources.append(src);
     return src;
@@ -345,8 +464,10 @@ void Backend::addHost(const QString &alias, const QString &displayName) {
 }
 
 void Backend::removeHost(const QString &id) {
-    // Never remove the local source.
-    for (int i = 1; i < m_sources.size(); ++i) {
+    // Never remove a local source — only SSH hosts are user-removable.
+    for (int i = 0; i < m_sources.size(); ++i) {
+        if (m_sources[i]->isLocal())
+            continue;
         if (m_sources[i]->id() == id) {
             GpuSource *s = m_sources.takeAt(i);
             s->stop();
@@ -419,8 +540,7 @@ void Backend::saveConfig() {
         thresholds.insert(it.key(), it.value());
 
     QJsonArray hosts;
-    for (int i = 1; i < m_sources.size(); ++i) {  // skip local
-        GpuSource *src = m_sources[i];
+    for (GpuSource *src : std::as_const(m_sources)) {
         if (src->isLocal())
             continue;
         QJsonObject h;

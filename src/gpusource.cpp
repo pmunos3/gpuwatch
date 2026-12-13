@@ -3,20 +3,23 @@
 #include <QDateTime>
 #include <QDir>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QStandardPaths>
 
 #include "backend.h"  // parseCsv, parseComputeApps
 
 namespace {
-// Each source runs two streaming nvidia-smi processes in parallel inside one
-// shell, with `sed` prefixing each stdout line so the parser can
-// demultiplex them:
+// NVIDIA: run two streaming nvidia-smi processes in parallel inside one shell
+// with `sed` prefixing each stdout line so the parser can demultiplex them:
 //   G|<csv-line>   → metrics row from `--query-gpu=... -lms 1000`
 //   P|<csv-line>   → process row from a slow shell loop around compute-apps
 //   P|===END===    → marks the end of one compute-apps iteration
 // A trap kills the children when the outer process dies so ssh disconnect
 // or a local kill doesn't leak nvidia-smi.
-QString buildStreamCmd(const QStringList &queryArgs) {
+QString buildNvidiaCmd(const QStringList &queryArgs) {
     QString gpuFields;
     for (const QString &a : queryArgs) gpuFields += " " + a;
     return QString(
@@ -28,7 +31,32 @@ QString buildStreamCmd(const QStringList &queryArgs) {
         "printf 'P|===END===\\n'; sleep 3; "
         "done").arg(gpuFields);
 }
+
+// Intel: intel_gpu_top -J streams JSON frames natively — no outer shell loop
+// needed. It needs CAP_PERFMON to read i915 perf counters; try `sudo -n`
+// first so passwordless-sudo setups just work, then fall back to running it
+// directly (which assumes the user has `setcap cap_perfmon,cap_sys_admin+ep`
+// on the binary, or they're root). The `|| exec` keeps the shell process
+// alive with the second command's exit status.
+QString buildIntelCmd() {
+    return
+        "trap 'kill 0' EXIT INT TERM; "
+        "if sudo -n true 2>/dev/null; then "
+        "  exec stdbuf -oL sudo -n intel_gpu_top -J; "
+        "else "
+        "  exec stdbuf -oL intel_gpu_top -J; "
+        "fi";
+}
 }  // namespace
+
+QString GpuSource::vendorStreamCmd(Vendor v, const QStringList &queryArgs) {
+    switch (v) {
+        case VendorNvidia: return buildNvidiaCmd(queryArgs);
+        case VendorIntel:  return buildIntelCmd();
+        case VendorAmd:    return QStringLiteral("echo 'AMD not yet implemented' >&2; exit 2");
+    }
+    return {};
+}
 
 GpuSource::~GpuSource() {
     m_stopping = true;
@@ -55,17 +83,21 @@ GpuSource::GpuSource(QObject *parent) : QObject(parent) {
     });
 }
 
-void GpuSource::configureLocal(const QStringList &queryArgs) {
+void GpuSource::configureLocal(Vendor vendor, const QStringList &queryArgs) {
     m_isLocal = true;
+    m_vendor = vendor;
     m_sshAlias.clear();
     m_program = "sh";
-    m_args = {"-c", buildStreamCmd(queryArgs)};
-    if (m_id.isEmpty()) m_id = "local";
+    m_args = {"-c", vendorStreamCmd(vendor, queryArgs)};
+    if (m_id.isEmpty())
+        m_id = QString("local:%1").arg(
+            vendor == VendorIntel ? "intel" : vendor == VendorAmd ? "amd" : "nvidia");
     if (m_displayName.isEmpty()) m_displayName = tr("local");
 }
 
-void GpuSource::configureSsh(const QString &alias, const QStringList &queryArgs) {
+void GpuSource::configureSsh(Vendor vendor, const QString &alias, const QStringList &queryArgs) {
     m_isLocal = false;
+    m_vendor = vendor;
     m_sshAlias = alias;
     QString ctlDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (ctlDir.isEmpty()) ctlDir = QDir::tempPath();
@@ -79,8 +111,10 @@ void GpuSource::configureSsh(const QString &alias, const QStringList &queryArgs)
               "-o", "ControlPath=" + ctlPath,
               "-o", "ServerAliveInterval=5",
               "-o", "ServerAliveCountMax=2",
-              alias, buildStreamCmd(queryArgs)};
-    if (m_id.isEmpty()) m_id = "ssh:" + alias;
+              alias, vendorStreamCmd(vendor, queryArgs)};
+    if (m_id.isEmpty())
+        m_id = QString("ssh:%1:%2").arg(alias,
+            vendor == VendorIntel ? "intel" : vendor == VendorAmd ? "amd" : "nvidia");
     if (m_displayName.isEmpty()) m_displayName = alias;
 }
 
@@ -142,12 +176,50 @@ void GpuSource::onReadyRead() {
     const QByteArray chunk = m_process.readAllStandardOutput();
     m_buffer.append(chunk);
     m_rawAccum.append(chunk);
+    if (m_vendor == VendorIntel) {
+        // intel_gpu_top -J streams a JSON array of frame objects; parse by
+        // tracking brace depth. Not line-oriented.
+        processIntelJson(chunk);
+        return;
+    }
+    // NVIDIA (and AMD, once wired): line-tagged G|/P| streams.
     for (;;) {
         const int nl = m_buffer.indexOf('\n');
         if (nl < 0) break;
         const QByteArray line = m_buffer.left(nl);
         m_buffer.remove(0, nl + 1);
         processLine(line);
+    }
+}
+
+void GpuSource::processIntelJson(const QByteArray &chunk) {
+    // Walk the chunk byte-by-byte, tracking brace depth. When depth returns
+    // to zero after being >0, we have a complete top-level frame object.
+    // The outer `[` and separating `,` characters are also fed through but
+    // don't affect nesting; they only arrive at depth 0.
+    for (int i = 0; i < chunk.size(); ++i) {
+        const char c = chunk[i];
+        if (m_jsonDepth == 0 && c != '{') continue;  // skip `[`, `,`, whitespace
+        m_jsonFrame.append(c);
+        if (c == '{') ++m_jsonDepth;
+        else if (c == '}') {
+            --m_jsonDepth;
+            if (m_jsonDepth == 0) {
+                const QByteArray frame = m_jsonFrame;
+                m_jsonFrame.clear();
+                QVariantList rows = Backend::parseIntelGpuTop(frame);
+                if (rows.isEmpty()) continue;
+                // One Intel iGPU → one normalized row; stamp a stable
+                // per-host UUID so sparklines and thresholds track.
+                for (int r = 0; r < rows.size(); ++r) {
+                    QVariantMap row = rows[r].toMap();
+                    if (row.value("uuid").toString().isEmpty())
+                        row["uuid"] = QString("intel-igpu-%1").arg(m_id);
+                    rows[r] = row;
+                }
+                emitWithProcs(std::move(rows));
+            }
+        }
     }
 }
 
