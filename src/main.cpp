@@ -4,6 +4,9 @@
 #include <memory>
 
 #include "prometheus.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonArray>
@@ -19,12 +22,40 @@
 #include <QTextStream>
 #include <QTimer>
 #include <QUrl>
+#include <QWindow>
 
 #include "backend.h"
 #include "theme.h"
 #include "translator.h"
 
 namespace {
+
+// Persists whether the main window was showing across process
+// restarts, so a path-watcher-driven upgrade (new binary rsynced in
+// → systemd restart) doesn't wipe the user's "I had the window open"
+// state. Stored under XDG_STATE_HOME as a one-byte file; tiny on
+// purpose so no QSettings contention with Backend's config.json.
+QString windowStateFile() {
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
+    return dir + "/gpuwatch/window-visible";
+}
+
+bool readWindowWasVisible() {
+    QFile f(windowStateFile());
+    if (!f.open(QIODevice::ReadOnly))
+        return false;
+    return f.readAll().trimmed() == "1";
+}
+
+void writeWindowVisible(bool visible) {
+    const QString path = windowStateFile();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    f.write(visible ? "1\n" : "0\n");
+}
+
 // A short, unobtrusive beep from the freedesktop sound theme ("bell" or the
 // system's warning sound). startDetached fails quietly if the player isn't
 // installed, so a machine without libcanberra just stays silent.
@@ -101,7 +132,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QGuiApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.18.1");
+    QCoreApplication::setApplicationVersion("0.18.2");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -147,7 +178,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.18.1");
+    app.setApplicationVersion("0.18.2");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's
@@ -245,11 +276,19 @@ int main(int argc, char *argv[]) {
     QQuickWindow *mainWindow = nullptr;
     if (auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
         mainWindow = w;
-        // --quiet mode is the systemd-service launch: the tray is the
-        // user-facing surface and the window is on-demand. Main.qml's
-        // `visible: true` runs before we get here, so hide after.
-        if (quiet)
+        // --quiet mode is the systemd-service launch: default to hidden
+        // so startup is tray-only. BUT: when the previous session (just
+        // killed by a path-watcher upgrade restart) had the window
+        // showing, bring it back — losing the open window on every
+        // rsync-driven upgrade is what the user sees as "stale session".
+        // Main.qml's `visible: true` already set it visible by here, so
+        // in --quiet with no prior-visible flag we hide; otherwise leave.
+        if (quiet && !readWindowWasVisible())
             mainWindow->hide();
+        // Persist visibility going forward so the next restart can
+        // make the same call.
+        QObject::connect(mainWindow, &QWindow::visibleChanged,
+                         [](bool v) { writeWindowVisible(v); });
     }
     engine.rootContext()->setContextProperty("mainWindow",
         mainWindow ? QVariant::fromValue<QObject *>(mainWindow) : QVariant());

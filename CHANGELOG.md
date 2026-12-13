@@ -13,6 +13,19 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.18.2 — 2026-12-13
+
+- **Window visibility now survives an upgrade restart.** When the
+  path-watcher restarts the service (because a new binary was
+  rsynced into `~/.local/bin/`), the old process dies with its
+  window. v0.18.1 brought the window back under --quiet but
+  started it hidden — if the user had the window open, the
+  upgrade "lost" it, which looked like a stale session. Window
+  visibility is now persisted to `$XDG_STATE_HOME/gpuwatch/window-visible`
+  on every change. On startup under --quiet, the window is shown
+  if the flag says it was visible before the restart, hidden
+  otherwise. Clean upgrade UX across the fleet.
+
 ## 0.18.1 — 2026-12-13
 
 - **Permanent fix for the tray "Show window" no-op.** The
