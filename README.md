@@ -18,6 +18,64 @@ sprints. gpuwatch also installs a tray indicator: hover for a per-GPU
 tooltip, click to toggle the window, right-click for a menu to show,
 pause, or quit.
 
+## Remote hosts
+
+gpuwatch can also show GPUs on other machines on your network, grouped
+under one host per section. It runs `ssh <target> nvidia-smi` on each
+configured host once a second and merges the rows with your local
+cards, so you see every card you own in one window.
+
+![Local GPUs plus a remote host grouped under one window](docs/multihost.png)
+
+Press **`H`** to open the hosts dialog and add a host by SSH alias,
+hostname, or IP:
+
+![Hosts dialog with per-host remove and an alias input](docs/hosts.png)
+
+### What the remote host needs
+
+gpuwatch uses stock OpenSSH client with `BatchMode=yes` — no VPN,
+Tailscale, or homelab-specific setup is assumed. The usual
+prerequisites are:
+
+1. **`nvidia-smi` on the remote host**, reachable by the user you SSH
+   as. No `sudo` is needed — the query is unprivileged.
+2. **SSH key auth to the target**, non-interactive. Either:
+   - your key is loaded in `ssh-agent` on the machine running gpuwatch,
+     or
+   - `~/.ssh/config` names an `IdentityFile` for the target.
+
+   gpuwatch runs ssh with `BatchMode=yes`, so an unauthenticated host
+   fails fast instead of prompting — it will never pop a password
+   dialog.
+3. **SSH reachability** — a route to port 22 of the target. A bare LAN
+   IP works. A hostname works if your resolver can answer it (DNS,
+   `/etc/hosts`, mDNS, Tailscale MagicDNS — whatever you already use).
+   An alias from `~/.ssh/config` works too; gpuwatch stores only the
+   target you typed plus a display name, so credentials and user
+   mapping stay in your SSH config.
+
+### Behavior
+
+- Each host's section header shows a status dot: green for OK, red for
+  offline, gray for polling or pending. An offline host keeps its
+  last-known rows (if any) and freezes its alert state, so a lost
+  connection doesn't flap the notifications.
+- First-contact host keys are accepted automatically
+  (`StrictHostKeyChecking=accept-new`) and pinned to your `known_hosts`,
+  so adding a new hostname or IP just works. A later host-key *change*
+  is still rejected, same as normal ssh.
+- Thresholds are keyed by NVIDIA UUID, which is globally unique, so a
+  card you move from one host to another keeps whatever threshold you
+  gave it.
+- Each host's section header shows a status dot: green for OK, red for
+  offline, gray for polling or pending. An offline host keeps its
+  last-known rows (if any) and freezes its alert state, so a lost
+  connection doesn't flap the notifications.
+- Thresholds are keyed by NVIDIA UUID, which is globally unique, so a
+  card you move from one host to another keeps whatever threshold you
+  gave it.
+
 ## Temperature alerts
 
 Each GPU has its own temperature threshold (default **80°C**, editable
@@ -68,6 +126,7 @@ the NVIDIA driver.
 | `Space` | Pause or resume polling                 |
 | `R`     | Refresh now                             |
 | `T`     | Open the temperature thresholds dialog  |
+| `H`     | Open the hosts dialog                   |
 | `?`     | Show or hide the shortcuts              |
 | `Q`     | Quit                                    |
 

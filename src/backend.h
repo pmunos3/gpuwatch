@@ -1,17 +1,21 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QObject>
-#include <QProcess>
 #include <QSet>
 #include <QStringList>
-#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
-// Polls nvidia-smi once a second and exposes the parsed rows. The user
-// explicitly wanted `watch -n 1 nvidia-smi ...`, so polling is the job here:
-// skipping a tick while the last call is still running keeps it bounded.
+class GpuSource;
+
+// Polls one or more nvidia-smi sources once a second and exposes the merged
+// rows. The first source is always the local machine; extra sources come from
+// the `hosts` list in config.json and run `ssh <alias> nvidia-smi` so a card
+// on another box shows up as just another row with its host name stamped on
+// it. Thresholds are keyed by UUID (globally unique in NVIDIA land) so an
+// override follows a card across machines.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList gpus READ gpus NOTIFY gpusChanged)
@@ -21,6 +25,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool anyAlerting READ anyAlerting NOTIFY alertStateChanged)
     Q_PROPERTY(QVariantMap thresholds READ thresholdsMap NOTIFY thresholdsChanged)
     Q_PROPERTY(double defaultThreshold READ defaultThreshold CONSTANT)
+    Q_PROPERTY(QVariantList hosts READ hosts NOTIFY hostsChanged)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -36,26 +41,30 @@ public:
     QVariantMap thresholdsMap() const;
     double defaultThreshold() const { return kDefaultThreshold; }
 
-    // The one threshold a GPU uses when it has no override.
     static constexpr double kDefaultThreshold = 80.0;
-    // Degrees below the threshold at which an alert clears, so a card
-    // sitting right on the line doesn't flicker on and off every poll.
     static constexpr double kHysteresis = 3.0;
 
-    // Tests inject a fake nvidia-smi. Call before start().
+    // Tests inject a fake nvidia-smi — routed to the local source.
     void setCommand(const QString &program, const QStringList &args);
-    // Tests write config to a temp dir instead of the user's own.
     void setConfigPath(const QString &path);
 
-    // The periodic poll is off until start(); keeps construction cheap for tests.
     Q_INVOKABLE void start();
-    Q_INVOKABLE void primaryAction(); // toggles paused
+    Q_INVOKABLE void primaryAction();  // toggles paused
     Q_INVOKABLE void refreshNow();
     Q_INVOKABLE void setThreshold(const QString &uuid, double celsius);
     Q_INVOKABLE double thresholdFor(const QString &uuid) const;
 
-    // Exposed so tests can check the parser without a subprocess.
+    // Remote hosts over SSH. displayName defaults to alias when empty.
+    Q_INVOKABLE void addHost(const QString &alias, const QString &displayName = QString());
+    Q_INVOKABLE void removeHost(const QString &id);
+    Q_INVOKABLE void renameHost(const QString &id, const QString &displayName);
+    QVariantList hosts() const;  // [{id, kind: "local"|"ssh", alias, displayName, status, lastSeenMs, error}]
+
     static QVariantList parseCsv(const QString &csv, QString *error = nullptr);
+
+    // Default args used for every source. The caller (tests) can override via
+    // setCommand; sources built from config use these.
+    static QStringList defaultQueryArgs();
 
 signals:
     void gpusChanged();
@@ -64,29 +73,27 @@ signals:
     void pausedChanged();
     void thresholdsChanged();
     void alertStateChanged();
-    // Fires once when a card crosses from below to above its threshold, and
-    // once when it clears (with hysteresis). main.cpp wires these to the
-    // tray's showMessage and the beep.
     void alertTriggered(const QString &uuid, const QString &name, double celsius, double threshold);
     void alertCleared(const QString &uuid, const QString &name);
+    void hostsChanged();
 
 private:
-    void poll();
-    void onFinished(int code, QProcess::ExitStatus status);
     void loadConfig();
     void saveConfig();
+    void aggregate();     // merge rows from every source into m_gpus
     void applyAlerts();   // tags m_gpus and emits triggered/cleared signals
+    void connectSource(GpuSource *src);
+    GpuSource *addSshSource(const QString &alias, const QString &displayName);
+    GpuSource *localSource() const;
 
-    QString m_program;
-    QStringList m_args;
+    QList<GpuSource *> m_sources;  // index 0 is always the local source
     QVariantList m_gpus;
     QString m_error;
     QString m_lastUpdated;
     bool m_paused = false;
-    QTimer m_timer;
-    QProcess m_process;
+    bool m_started = false;
 
-    QString m_configPath;                  // set by loadConfig or setConfigPath
-    QHash<QString, double> m_thresholds;   // uuid -> override, if any
-    QSet<QString> m_alertingUuids;         // UUIDs currently over threshold
+    QString m_configPath;
+    QHash<QString, double> m_thresholds;
+    QSet<QString> m_alertingUuids;
 };

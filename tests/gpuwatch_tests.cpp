@@ -197,6 +197,103 @@ private slots:
         QCOMPARE(second.value("serial").toString(), QString("[N/A]"));
     }
 
+    void addHostAggregatesFromMultipleSources() {
+        // addHost spawns `ssh <alias> nvidia-smi ...`. We PATH-shadow ssh with
+        // a fake that emits a different card per alias, and check Backend
+        // merges rows from local + both remotes with the host field stamped.
+        QTemporaryDir dir;
+        const QString fakeSsh = dir.filePath("ssh");
+        QVERIFY(write(fakeSsh, QByteArray(
+            "#!/bin/bash\n"
+            "while [[ \"$1\" == \"-o\" ]]; do shift 2; done\n"
+            "alias=\"$1\"; shift\n"
+            "case \"$alias\" in\n"
+            "  nodeA)\n"
+            "    echo 'index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB], memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%], uuid, serial, fan.speed [%], pci.bus_id'\n"
+            "    echo '0, Remote 3060, 55, 100 W, 12288 MiB, 100 MiB, 11000 MiB, 1188 MiB, 10 %, 50 %, GPU-TUF, [N/A], 60 %, 00000000:0a:00.0'\n"
+            "    ;;\n"
+            "  nodeB)\n"
+            "    echo 'ssh: unreachable' >&2; exit 255;;\n"
+            "esac\n")));
+        QFile::setPermissions(fakeSsh, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        // Prepend the temp dir to PATH so the SSH subprocess hits the fake.
+        const QByteArray origPath = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + ":" + QString::fromLocal8Bit(origPath)).toLocal8Bit());
+
+        // Local source: fake nvidia-smi with one local card.
+        const QString localSmi = dir.filePath("nvidia-smi");
+        QVERIFY(write(localSmi, QByteArray(
+            "#!/bin/bash\n"
+            "echo 'index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB], memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%], uuid, serial, fan.speed [%], pci.bus_id'\n"
+            "echo '0, Local Card, 42, 80 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 50 %, GPU-LOCAL, [N/A], 40 %, 00000000:04:00.0'\n")));
+        QFile::setPermissions(localSmi, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+        backend.setCommand(localSmi, {});
+        backend.addHost("nodeA", "Node A");
+        backend.addHost("nodeB", "Node B");
+        QCOMPARE(backend.hosts().size(), 3);  // local + 2 remotes
+
+        backend.refreshNow();
+        // Local lands fast; remotes a little slower. Expect at least local +
+        // nodeA merged; nodeB is offline with no rows.
+        QTRY_VERIFY_WITH_TIMEOUT(backend.gpus().size() >= 2, 5000);
+
+        // Merged rows carry the host display name and host id.
+        QSet<QString> hosts;
+        for (const QVariant &v : backend.gpus())
+            hosts.insert(v.toMap().value("host").toString());
+        QVERIFY(hosts.contains("local"));
+        QVERIFY(hosts.contains("Node A"));
+
+        // The nodeB source should end up offline (ssh exits 255), and the
+        // hosts property reports it so the UI can show it in the hosts dialog
+        // even without rows.
+        QTRY_VERIFY_WITH_TIMEOUT(({
+            bool llmOffline = false;
+            for (const QVariant &h : backend.hosts()) {
+                const auto m = h.toMap();
+                if (m.value("displayName").toString() == "Node B"
+                    && m.value("status").toString() == "offline")
+                    llmOffline = true;
+            }
+            llmOffline;
+        }), 5000);
+
+        // Restore PATH.
+        qputenv("PATH", origPath);
+    }
+
+    void removeHostDropsItsRows() {
+        QTemporaryDir dir;
+        const QString fakeSsh = dir.filePath("ssh");
+        QVERIFY(write(fakeSsh, QByteArray(
+            "#!/bin/bash\n"
+            "while [[ \"$1\" == \"-o\" ]]; do shift 2; done\n"
+            "shift\n"  // drop the alias
+            "echo 'index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB], memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%], uuid, serial, fan.speed [%], pci.bus_id'\n"
+            "echo '0, R, 50, 100 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 50 %, GPU-REMOTE, [N/A], 50 %, 00000000:04:00.0'\n")));
+        QFile::setPermissions(fakeSsh, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray origPath = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + ":" + QString::fromLocal8Bit(origPath)).toLocal8Bit());
+
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+        backend.setCommand("/bin/true", {});  // local is a no-op in this test
+        backend.addHost("boxA");
+        backend.refreshNow();
+        QTRY_VERIFY_WITH_TIMEOUT(backend.gpus().size() >= 1, 3000);
+
+        backend.removeHost("ssh:boxA");
+        QCOMPARE(backend.hosts().size(), 1);  // only local remains
+        // After the remove the aggregated list no longer carries the remote.
+        for (const QVariant &v : backend.gpus())
+            QVERIFY(v.toMap().value("host").toString() != "boxA");
+
+        qputenv("PATH", origPath);
+    }
+
     void reportsEmptyOutputAsError() {
         QString error;
         Backend::parseCsv(QString(), &error);

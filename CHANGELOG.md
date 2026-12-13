@@ -13,6 +13,35 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.10.0 — 2026-12-13
+
+- Remote hosts. Add any SSH target — alias from `~/.ssh/config`, bare
+  hostname, or IP — and gpuwatch runs `ssh <target> nvidia-smi` on it
+  once a second, merging the rows with your local cards into one
+  grouped view. One window for every GPU you own.
+- New `H` shortcut opens the hosts dialog with per-host status dots, a
+  Remove button, and a text input / Add button. Hosts persist to
+  `~/.config/gpuwatch/config.json` alongside the thresholds.
+- Per-host section headers in the main view with a status dot
+  (green = ok, red = offline, gray = polling / pending).
+- Offline hosts freeze their last-known rows and alert state so a
+  dropped connection doesn't flap notifications; status comes back
+  automatically when the host returns.
+- The hosts dialog shows the last SSH / nvidia-smi error under any
+  offline row, so a bad target explains itself instead of silently
+  sitting there.
+- Honest empty-list placeholder: `All hosts unreachable. Press H to
+  review.` with each host's error, or `No GPUs yet. Press H to add a
+  host.`, instead of the stale `Waiting for nvidia-smi…`.
+- SSH is called with `BatchMode=yes -o ConnectTimeout=5 -o
+  StrictHostKeyChecking=accept-new`, so first-contact host keys pin
+  without a prompt, a changed key still rejects, and a password-only
+  target fails fast instead of hanging.
+- Thresholds stay keyed by NVIDIA UUID (globally unique), so an
+  override follows a card across machines.
+- Two new test cases cover multi-source aggregation, host removal, and
+  offline / unreachable states, bringing the suite to 24 cases.
+
 ## 0.9.0 — 2026-12-12
 
 - Per-GPU temperature alerts. Each card has its own threshold (default

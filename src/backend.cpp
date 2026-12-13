@@ -3,105 +3,114 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
 #include <QStandardPaths>
 
+#include "gpusource.h"
+
 Backend::~Backend() {
-    // Qt warns "QProcess: Destroyed while process is still running" otherwise.
-    // Terminate politely, then force-kill if the process ignores it, so the
-    // app (and the tests, under QT_QPA_PLATFORM=offscreen) exit cleanly.
-    if (m_process.state() != QProcess::NotRunning) {
-        m_process.terminate();
-        if (!m_process.waitForFinished(500))
-            m_process.kill();
-        m_process.waitForFinished(500);
-    }
+    // GpuSource destructors terminate their own QProcess, but clean up the
+    // list here anyway so ~QObject doesn't race with pending signals.
+    qDeleteAll(m_sources);
+    m_sources.clear();
 }
 
-Backend::Backend(QObject *parent) : QObject(parent) {
-    m_program = "nvidia-smi";
-    m_args = QStringList{
+QStringList Backend::defaultQueryArgs() {
+    return {
         "--query-gpu=index,name,temperature.gpu,power.draw,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu,uuid,serial,fan.speed,pci.bus_id",
         "--format=csv",
     };
-    m_timer.setInterval(1000);
-    connect(&m_timer, &QTimer::timeout, this, &Backend::poll);
-    connect(&m_process, &QProcess::finished, this, &Backend::onFinished);
-    // QProcess also reports a failure to start through errorOccurred; funnel
-    // both through onFinished so the error path is one piece of code.
-    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        if (m_process.state() == QProcess::NotRunning)
-            onFinished(-1, QProcess::CrashExit);
-    });
+}
+
+Backend::Backend(QObject *parent) : QObject(parent) {
+    // The local source is always present and always first. Extra SSH sources
+    // get appended from config.json in loadConfig().
+    auto *local = new GpuSource(this);
+    local->setId("local");
+    local->setDisplayName(tr("local"));
+    local->configureLocal(defaultQueryArgs());
+    connectSource(local);
+    m_sources.append(local);
+
     loadConfig();
 }
 
+void Backend::connectSource(GpuSource *src) {
+    connect(src, &GpuSource::rowsChanged, this, [this]() {
+        aggregate();
+        applyAlerts();
+        emit gpusChanged();
+        m_lastUpdated = QLocale().toString(QDateTime::currentDateTime().time(), QLocale::LongFormat);
+        emit lastUpdatedChanged();
+        if (!m_error.isEmpty()) {
+            m_error.clear();
+            emit errorChanged();
+        }
+    });
+    connect(src, &GpuSource::statusChanged, this, [this]() {
+        emit hostsChanged();
+        // Offline → keep the last-known rows but flag their hostStatus so the
+        // UI can gray the group out. applyAlerts has to run after aggregate
+        // too, or a status flip after a rowsChanged would erase tempAlert /
+        // threshold on the merged rows.
+        aggregate();
+        applyAlerts();
+        emit gpusChanged();
+    });
+}
+
+GpuSource *Backend::localSource() const {
+    return m_sources.isEmpty() ? nullptr : m_sources.first();
+}
+
 void Backend::setCommand(const QString &program, const QStringList &args) {
-    m_program = program;
-    m_args = args;
+    // Tests drive the local source directly with a fake binary.
+    if (auto *src = localSource())
+        src->setCommand(program, args);
 }
 
 void Backend::setConfigPath(const QString &path) {
     m_configPath = path;
     m_thresholds.clear();
+    // Tear down any SSH sources that came from the previous config, then
+    // reload. Local source (index 0) stays.
+    while (m_sources.size() > 1) {
+        GpuSource *s = m_sources.takeLast();
+        delete s;
+    }
     loadConfig();
+    emit hostsChanged();
 }
 
 void Backend::setPaused(bool paused) {
     if (paused == m_paused)
         return;
     m_paused = paused;
-    if (paused) {
-        m_timer.stop();
-    } else {
-        m_timer.start();
-        poll();
+    for (auto *src : std::as_const(m_sources)) {
+        if (paused)
+            src->stop();
+        else
+            src->start();
     }
     emit pausedChanged();
 }
 
 void Backend::start() {
-    m_timer.start();
-    poll();
+    m_started = true;
+    for (auto *src : std::as_const(m_sources))
+        src->start();
 }
 
 void Backend::primaryAction() { setPaused(!m_paused); }
 
-void Backend::refreshNow() { poll(); }
-
-void Backend::poll() {
-    if (m_process.state() != QProcess::NotRunning)
-        return;
-    m_process.start(m_program, m_args);
-}
-
-void Backend::onFinished(int code, QProcess::ExitStatus status) {
-    const QString out = QString::fromUtf8(m_process.readAllStandardOutput());
-    const QString err = QString::fromUtf8(m_process.readAllStandardError()).trimmed();
-    if (status != QProcess::NormalExit || code != 0) {
-        m_error = err.isEmpty() ? tr("nvidia-smi failed (exit %1)").arg(code) : err;
-        emit errorChanged();
-        return;
-    }
-    QString parseError;
-    const QVariantList rows = parseCsv(out, &parseError);
-    if (!parseError.isEmpty()) {
-        m_error = parseError;
-        emit errorChanged();
-        return;
-    }
-    m_gpus = rows;
-    applyAlerts();
-    emit gpusChanged();
-    if (!m_error.isEmpty()) {
-        m_error.clear();
-        emit errorChanged();
-    }
-    m_lastUpdated = QLocale().toString(QDateTime::currentDateTime().time(), QLocale::LongFormat);
-    emit lastUpdatedChanged();
+void Backend::refreshNow() {
+    for (auto *src : std::as_const(m_sources))
+        src->refreshNow();
 }
 
 QVariantList Backend::parseCsv(const QString &csv, QString *error) {
@@ -144,17 +153,32 @@ QVariantList Backend::parseCsv(const QString &csv, QString *error) {
         row["memoryTotalMiB"] = num(f(4));
         row["utilGpuPct"] = num(f(9));
         row["fanPct"] = (fields.size() > 12 && f(12) != "[N/A]") ? num(f(12)) : -1.0;
-        row["tempCelsius"] = num(f(2));  // used by applyAlerts and the view
+        row["tempCelsius"] = num(f(2));
         rows.append(row);
     }
     return rows;
 }
 
+void Backend::aggregate() {
+    m_gpus.clear();
+    for (auto *src : std::as_const(m_sources)) {
+        const auto status = src->status();
+        const QString statusStr = status == GpuSource::Ok       ? "ok"
+                                  : status == GpuSource::Polling ? "polling"
+                                  : status == GpuSource::Offline ? "offline"
+                                                                 : "pending";
+        for (const QVariant &v : src->rows()) {
+            QVariantMap row = v.toMap();
+            // The source stamped host and hostId in onFinished; add status
+            // and reachability so the section delegate can render a header.
+            row["hostStatus"] = statusStr;
+            row["hostLastSeenMs"] = src->lastUpdatedMs();
+            m_gpus.append(row);
+        }
+    }
+}
+
 void Backend::applyAlerts() {
-    // Decide each GPU's alert state with hysteresis: a card over its
-    // threshold starts alerting; it only stops once it drops below
-    // threshold - kHysteresis, so a sensor bouncing on the line doesn't
-    // trigger a notification storm.
     QSet<QString> nowAlerting;
     for (int i = 0; i < m_gpus.size(); ++i) {
         QVariantMap row = m_gpus[i].toMap();
@@ -162,11 +186,17 @@ void Backend::applyAlerts() {
         const double temp = row.value("tempCelsius").toDouble();
         const double threshold = thresholdFor(uuid);
         const bool wasAlerting = m_alertingUuids.contains(uuid);
+        // An offline host can't be trusted to clear an alert (we're looking at
+        // stale rows); leave the existing alert state alone for its GPUs.
+        const bool stale = row.value("hostStatus").toString() == "offline";
         bool alerting;
-        if (wasAlerting)
+        if (stale) {
+            alerting = wasAlerting;
+        } else if (wasAlerting) {
             alerting = temp > (threshold - kHysteresis);
-        else
+        } else {
             alerting = temp > threshold;
+        }
         row["tempAlert"] = alerting;
         row["threshold"] = threshold;
         m_gpus[i] = row;
@@ -174,7 +204,6 @@ void Backend::applyAlerts() {
             nowAlerting.insert(uuid);
     }
 
-    // Fire crossing signals for the differences.
     const QSet<QString> previous = m_alertingUuids;
     const bool wasAny = !previous.isEmpty();
     for (const QVariant &v : std::as_const(m_gpus)) {
@@ -211,15 +240,89 @@ void Backend::setThreshold(const QString &uuid, double celsius) {
         return;
     const double v = std::clamp(celsius, 30.0, 110.0);
     if (!m_thresholds.contains(uuid) && qFuzzyCompare(v, kDefaultThreshold))
-        return;  // storing the default would just bloat the config
+        return;
     m_thresholds.insert(uuid, v);
     emit thresholdsChanged();
     saveConfig();
-    // Re-evaluate at once so the view and any alert state follow the new
-    // threshold without waiting for the next poll.
     if (!m_gpus.isEmpty()) {
         applyAlerts();
         emit gpusChanged();
+    }
+}
+
+QVariantList Backend::hosts() const {
+    QVariantList out;
+    for (auto *src : m_sources) {
+        QVariantMap h;
+        h["id"] = src->id();
+        h["kind"] = src->isLocal() ? "local" : "ssh";
+        h["alias"] = src->sshAlias();
+        h["displayName"] = src->displayName();
+        const auto s = src->status();
+        h["status"] = s == GpuSource::Ok       ? "ok"
+                      : s == GpuSource::Polling ? "polling"
+                      : s == GpuSource::Offline ? "offline"
+                                                : "pending";
+        h["lastSeenMs"] = src->lastUpdatedMs();
+        h["error"] = src->lastError();
+        out.append(h);
+    }
+    return out;
+}
+
+GpuSource *Backend::addSshSource(const QString &alias, const QString &displayName) {
+    auto *src = new GpuSource(this);
+    src->setId("ssh:" + alias);
+    src->setDisplayName(displayName.isEmpty() ? alias : displayName);
+    src->configureSsh(alias, defaultQueryArgs());
+    connectSource(src);
+    m_sources.append(src);
+    return src;
+}
+
+void Backend::addHost(const QString &alias, const QString &displayName) {
+    const QString a = alias.trimmed();
+    if (a.isEmpty())
+        return;
+    const QString id = "ssh:" + a;
+    // No duplicates — same alias, same source.
+    for (auto *s : std::as_const(m_sources))
+        if (s->id() == id)
+            return;
+    auto *src = addSshSource(a, displayName);
+    emit hostsChanged();
+    saveConfig();
+    if (m_started && !m_paused)
+        src->start();
+}
+
+void Backend::removeHost(const QString &id) {
+    // Never remove the local source.
+    for (int i = 1; i < m_sources.size(); ++i) {
+        if (m_sources[i]->id() == id) {
+            GpuSource *s = m_sources.takeAt(i);
+            s->stop();
+            s->deleteLater();
+            aggregate();
+            applyAlerts();
+            emit gpusChanged();
+            emit hostsChanged();
+            saveConfig();
+            return;
+        }
+    }
+}
+
+void Backend::renameHost(const QString &id, const QString &displayName) {
+    for (auto *src : std::as_const(m_sources)) {
+        if (src->id() == id) {
+            src->setDisplayName(displayName.isEmpty() ? src->sshAlias() : displayName);
+            emit hostsChanged();
+            saveConfig();
+            aggregate();  // update host field on each row
+            emit gpusChanged();
+            return;
+        }
     }
 }
 
@@ -233,13 +336,28 @@ void Backend::loadConfig() {
         return;
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
     const QJsonObject root = doc.object();
+
     const QJsonObject thresholds = root.value("thresholds").toObject();
     m_thresholds.clear();
     for (auto it = thresholds.begin(); it != thresholds.end(); ++it) {
-        // Clamp values in case someone hand-edited the config; an out-of-range
-        // number would otherwise live in the map and skew the SpinBox.
         const double v = std::clamp(it.value().toDouble(kDefaultThreshold), 30.0, 110.0);
         m_thresholds.insert(it.key(), v);
+    }
+
+    const QJsonArray hosts = root.value("hosts").toArray();
+    for (const QJsonValue &v : hosts) {
+        const QJsonObject h = v.toObject();
+        const QString alias = h.value("alias").toString().trimmed();
+        if (alias.isEmpty())
+            continue;
+        const QString id = "ssh:" + alias;
+        bool have = false;
+        for (auto *s : std::as_const(m_sources))
+            if (s->id() == id)
+                have = true;
+        if (have)
+            continue;
+        addSshSource(alias, h.value("displayName").toString());
     }
 }
 
@@ -247,11 +365,25 @@ void Backend::saveConfig() {
     if (m_configPath.isEmpty())
         return;
     QDir().mkpath(QFileInfo(m_configPath).absolutePath());
+
     QJsonObject thresholds;
     for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it)
         thresholds.insert(it.key(), it.value());
+
+    QJsonArray hosts;
+    for (int i = 1; i < m_sources.size(); ++i) {  // skip local
+        GpuSource *src = m_sources[i];
+        if (src->isLocal())
+            continue;
+        QJsonObject h;
+        h.insert("alias", src->sshAlias());
+        h.insert("displayName", src->displayName());
+        hosts.append(h);
+    }
+
     QJsonObject root;
     root.insert("thresholds", thresholds);
+    root.insert("hosts", hosts);
     QFile f(m_configPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return;

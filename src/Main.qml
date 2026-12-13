@@ -43,6 +43,7 @@ ApplicationWindow {
     Shortcut { sequence: "Space"; onActivated: backend.primaryAction() }
     Shortcut { sequence: "R"; onActivated: backend.refreshNow() }
     Shortcut { sequence: "T"; onActivated: thresholds.opened ? thresholds.close() : thresholds.open() }
+    Shortcut { sequence: "H"; onActivated: hostsPopup.opened ? hostsPopup.close() : hostsPopup.open() }
 
     Item {
         anchors.fill: parent
@@ -103,6 +104,66 @@ ApplicationWindow {
                 clip: true
                 spacing: 10
                 boundsBehavior: Flickable.StopAtBounds
+
+                // Group rows by host so cards from the same machine sit
+                // together under one header. A single-host install still
+                // shows the header; it reads "local" and the UI is
+                // otherwise unchanged.
+                section.property: "host"
+                section.criteria: ViewSection.FullString
+                section.delegate: Rectangle {
+                    width: ListView.view.width
+                    height: sectionRow.implicitHeight + 10
+                    color: "transparent"
+                    required property string section
+
+                    RowLayout {
+                        id: sectionRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+
+                        Rectangle {
+                            width: 8; height: 8; radius: 4
+                            property string status: {
+                                // Find any row in this section to read hostStatus.
+                                for (let i = 0; i < backend.gpus.length; ++i)
+                                    if (backend.gpus[i].host === parent.parent.section)
+                                        return backend.gpus[i].hostStatus
+                                return "pending"
+                            }
+                            color: status === "ok"       ? "#4CC38A"
+                                 : status === "polling"  ? win.subtleFg
+                                 : status === "offline"  ? win.alertColor
+                                                         : win.subtleFg
+                        }
+                        Label {
+                            text: parent.parent.section
+                            font.bold: true
+                            font.pixelSize: 13
+                            color: theme.foreground
+                        }
+                        Label {
+                            text: {
+                                for (let i = 0; i < backend.gpus.length; ++i) {
+                                    if (backend.gpus[i].host === parent.parent.section) {
+                                        const s = backend.gpus[i].hostStatus
+                                        if (s === "offline")
+                                            return "· " + qsTr("offline")
+                                        if (s === "polling")
+                                            return "· " + qsTr("polling…")
+                                        return ""
+                                    }
+                                }
+                                return ""
+                            }
+                            color: win.subtleFg
+                            font.pixelSize: 12
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                }
 
                 delegate: Item {
                     required property var modelData
@@ -252,12 +313,41 @@ ApplicationWindow {
                     }
                 }
 
-                // Only shown when the model is still empty; otherwise invisible.
+                // Shown only when every source is empty. Picks an honest
+                // message by looking at the hosts list — "waiting" only for
+                // sources that haven't polled yet; anything else surfaces
+                // the real offline state so the user knows to press H.
                 Label {
                     anchors.centerIn: parent
                     visible: gpuList.count === 0
-                    text: backend.error.length > 0 ? backend.error : qsTr("Waiting for nvidia-smi…")
+                    width: parent.width - 48
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                     color: win.subtleFg
+                    text: {
+                        if (backend.error.length > 0)
+                            return backend.error
+                        let offline = 0, pending = 0, errs = []
+                        for (let i = 0; i < backend.hosts.length; ++i) {
+                            const h = backend.hosts[i]
+                            if (h.status === "offline") {
+                                offline++
+                                if (h.error && h.error.length > 0)
+                                    errs.push(h.displayName + ": " + h.error)
+                            } else if (h.status !== "ok") {
+                                pending++
+                            }
+                        }
+                        if (offline === backend.hosts.length && offline > 0) {
+                            let msg = qsTr("All hosts unreachable. Press H to review.")
+                            if (errs.length > 0)
+                                msg += "\n\n" + errs.join("\n")
+                            return msg
+                        }
+                        if (pending > 0 && offline === 0)
+                            return qsTr("Waiting for nvidia-smi…")
+                        return qsTr("No GPUs yet. Press H to add a host.")
+                    }
                 }
             }
         }
@@ -352,6 +442,130 @@ ApplicationWindow {
         }
     }
 
+    // Remote hosts over SSH. One row per configured host with Remove; a
+    // footer row to type an alias and add it. Credentials live in the user's
+    // ~/.ssh/config — gpuwatch only stores the alias and display name.
+    Popup {
+        id: hostsPopup
+        objectName: "hostsPopup"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 20
+        width: 520
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection !== undefined ? theme.colors.selection : theme.accent
+            radius: theme.radius
+        }
+
+        ColumnLayout {
+            spacing: 12
+            width: parent.width
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                text: qsTr("Hosts")
+                font.pixelSize: 16
+                font.bold: true
+            }
+            Label {
+                text: qsTr("Add a remote machine. gpuwatch runs `ssh <target> nvidia-smi` on it, where <target> is anything your SSH already resolves — an alias from ~/.ssh/config, a plain hostname, or an IP. Key-based auth must already be set up; gpuwatch runs ssh in BatchMode and will not prompt for a password.")
+                color: win.subtleFg
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
+            Repeater {
+                model: backend.hosts
+                delegate: ColumnLayout {
+                    required property var modelData
+                    spacing: 2
+                    Layout.fillWidth: true
+
+                    RowLayout {
+                        spacing: 12
+                        Layout.fillWidth: true
+
+                        Rectangle {
+                            width: 8; height: 8; radius: 4
+                            color: modelData.status === "ok"      ? "#4CC38A"
+                                 : modelData.status === "offline" ? win.alertColor
+                                                                  : win.subtleFg
+                        }
+                        Label {
+                            text: modelData.displayName
+                            font.bold: true
+                            Layout.preferredWidth: 140
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            text: modelData.kind === "local" ? qsTr("(local)")
+                                                             : "ssh " + modelData.alias
+                            color: win.subtleFg
+                            font.pixelSize: 12
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                        Button {
+                            text: qsTr("Remove")
+                            objectName: "removeHost_" + modelData.id
+                            flat: true
+                            visible: modelData.kind !== "local"
+                            onClicked: backend.removeHost(modelData.id)
+                            Material.roundedScale: theme.radius
+                        }
+                    }
+                    // Surface the SSH / nvidia-smi error from the last poll
+                    // so an offline host explains itself instead of silently
+                    // sitting there. Indented under the host row.
+                    Label {
+                        visible: modelData.status === "offline" && modelData.error.length > 0
+                        text: "    ⚠ " + modelData.error
+                        color: win.alertColor
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                TextField {
+                    id: newHostAlias
+                    objectName: "newHostAlias"
+                    placeholderText: qsTr("SSH alias, hostname, or IP")
+                    Layout.fillWidth: true
+                }
+                Button {
+                    text: qsTr("Add")
+                    objectName: "addHost"
+                    enabled: newHostAlias.text.trim().length > 0
+                    onClicked: {
+                        backend.addHost(newHostAlias.text.trim(), "")
+                        newHostAlias.text = ""
+                    }
+                    Material.roundedScale: theme.radius
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Close")
+                    onClicked: hostsPopup.close()
+                    Material.roundedScale: theme.radius
+                }
+            }
+        }
+    }
+
     Popup {
         id: help
         objectName: "help"
@@ -375,6 +589,7 @@ ApplicationWindow {
                     { keys: "Space", action: qsTr("Pause or resume") },
                     { keys: "R", action: qsTr("Refresh now") },
                     { keys: "T", action: qsTr("Temperature thresholds") },
+                    { keys: "H", action: qsTr("Hosts") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

@@ -12,6 +12,17 @@
   "Show or hide the shortcuts": "Vis eller skjul genvejene",
   "Updated %1": "Opdateret %1",
   "Waiting for nvidia-smi…": "Venter på nvidia-smi…",
-  "nvidia-smi failed (exit %1)": "nvidia-smi fejlede (kode %1)",
-  "nvidia-smi returned no GPU rows": "nvidia-smi returnerede ingen GPU-rækker"
+  "exit %1": "kode %1",
+  "local": "lokal",
+  "nvidia-smi returned no GPU rows": "nvidia-smi returnerede ingen GPU-rækker",
+  "Hosts": "Værter",
+  "Add": "Tilføj",
+  "Remove": "Fjern",
+  "(local)": "(lokal)",
+  "offline": "offline",
+  "polling…": "poller…",
+  "SSH alias, hostname, or IP": "SSH-alias, værtsnavn eller IP",
+  "Add a remote machine. gpuwatch runs `ssh <target> nvidia-smi` on it, where <target> is anything your SSH already resolves — an alias from ~/.ssh/config, a plain hostname, or an IP. Key-based auth must already be set up; gpuwatch runs ssh in BatchMode and will not prompt for a password.": "Tilføj en fjernmaskine. gpuwatch kører `ssh <mål> nvidia-smi` mod den, hvor <mål> er alt, SSH allerede kan slå op — et alias fra ~/.ssh/config, et værtsnavn eller en IP. Nøglebaseret login skal allerede være opsat; gpuwatch kører ssh i BatchMode og spørger ikke om adgangskode.",
+  "All hosts unreachable. Press H to review.": "Ingen værter kan nås. Tryk H for at kontrollere.",
+  "No GPUs yet. Press H to add a host.": "Ingen GPU'er endnu. Tryk H for at tilføje en vært."
 }
