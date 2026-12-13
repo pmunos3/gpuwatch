@@ -13,6 +13,17 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.4 — 2026-12-13
+
+- Fix the tray menu's "Show window" (and the tray-icon
+  left-click) doing nothing after the window was closed via the
+  X button. On Wayland (Hyprland, GNOME) `mainWindow.show()`
+  alone can't recreate a released surface; the new
+  `showMainWindow()` helper flips `visibility = Window.Windowed`,
+  then `visible = true`, then `raise()` + `requestActivate()`.
+  The activate may still be refused by the Wayland compositor's
+  focus-steal policy, but the window at least reappears.
+
 ## 0.17.3 — 2026-12-13
 
 - About dialog layout symmetry fix. The tagline

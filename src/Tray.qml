@@ -1,4 +1,5 @@
 import QtQml
+import QtQuick
 import Qt.labs.platform
 
 // The tray indicator: a quick-look tooltip over each GPU, and a menu to show
@@ -32,26 +33,35 @@ SystemTrayIcon {
         }).join("\n")
     }
 
+    // Robust show across X11, Wayland (Hyprland/GNOME), and the
+    // "window was closed via X button" case. `show()` alone fails on
+    // Wayland when the surface was fully released, so set
+    // `visibility = Window.Windowed` (defeats a minimized/hidden state),
+    // flip `visible` explicitly, then raise + requestActivate. The
+    // activate may be refused by the compositor (Wayland rejects
+    // self-focus from a background process) but the window will at
+    // least reappear.
+    function showMainWindow() {
+        if (!mainWindow) return
+        mainWindow.visibility = Window.Windowed
+        mainWindow.visible = true
+        mainWindow.raise()
+        mainWindow.requestActivate()
+    }
+
     onActivated: function (reason) {
         if (reason === SystemTrayIcon.Trigger || reason === SystemTrayIcon.DoubleClick) {
-            if (mainWindow.visible && mainWindow.active)
+            if (mainWindow && mainWindow.visible && mainWindow.active)
                 mainWindow.hide()
-            else {
-                mainWindow.show()
-                mainWindow.raise()
-                mainWindow.requestActivate()
-            }
+            else
+                showMainWindow()
         }
     }
 
     menu: Menu {
         MenuItem {
             text: qsTr("Show window")
-            onTriggered: {
-                mainWindow.show()
-                mainWindow.raise()
-                mainWindow.requestActivate()
-            }
+            onTriggered: showMainWindow()
         }
         MenuItem {
             text: qsTr("Pause polling")
