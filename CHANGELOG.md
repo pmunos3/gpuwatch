@@ -13,6 +13,18 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.3 — 2026-12-13
+
+- About dialog layout symmetry fix. The tagline
+  ("A live per-GPU window for NVIDIA, Intel and AMD cards.") was
+  hard-coded to 240 px and overflowed the right border on the
+  wider v0.17.2 GPU-card medallion. Popup widened from 460 to
+  540, the RowLayout now `fillWidth`s, and the tagline uses
+  `Layout.fillWidth` + `Text.WordWrap` so it wraps cleanly within
+  whatever column width is left after the medallion. Visual
+  weight is now centred under the popup rather than leaning
+  left.
+
 ## 0.17.2 — 2026-12-13
 
 - About dialog graphic redesigned as a stylised GPU card instead

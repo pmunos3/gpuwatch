@@ -550,7 +550,7 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 0
-        width: 460
+        width: 540
         implicitHeight: aboutColumn.implicitHeight + 40
         background: Rectangle {
             color: theme.background
@@ -578,7 +578,8 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
-                spacing: 20
+                Layout.fillWidth: true
+                spacing: 24
 
                 // Stylised GPU card. PCB + heatsink strip + two
                 // spinning cooler fans + I/O bracket on the right.
@@ -711,7 +712,8 @@ ApplicationWindow {
                     }
                 }
                 ColumnLayout {
-                    spacing: 2
+                    spacing: 4
+                    Layout.fillWidth: true
                     Label {
                         text: "GPU Watch"
                         font.pixelSize: 26
@@ -728,7 +730,12 @@ ApplicationWindow {
                         font.pixelSize: 11
                         color: win.subtleFg
                         wrapMode: Text.WordWrap
-                        Layout.preferredWidth: 240
+                        // Fill the column — don't hard-code a width.
+                        // That way the text wraps within whatever the
+                        // popup's own margins leave (popup width minus
+                        // the GPU medallion width minus the RowLayout
+                        // spacing minus the two column margins).
+                        Layout.fillWidth: true
                     }
                 }
             }
