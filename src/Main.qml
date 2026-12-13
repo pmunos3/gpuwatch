@@ -580,64 +580,133 @@ ApplicationWindow {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 20
 
-                // Animated GPU fan. One Shape with seven swept blades;
-                // a RotationAnimator spins the whole Shape. Speed ramps
-                // with the hottest card's utilization so it reads as a
-                // live component, not a logo.
-                Rectangle {
-                    width: 100; height: 100; radius: 50
-                    color: Qt.darker(theme.background, 1.3)
-                    border.color: theme.accent; border.width: 2
-                    Shape {
-                        id: fan
-                        anchors.centerIn: parent
-                        width: 76; height: 76
-                        antialiasing: true
-                        property real hottestUtil: {
-                            let u = 10
-                            for (let i = 0; i < backend.gpus.length; ++i)
-                                u = Math.max(u, backend.gpus[i].utilGpuPct || 0)
-                            return u
+                // Stylised GPU card. PCB + heatsink strip + two
+                // spinning cooler fans + I/O bracket on the right.
+                // Fan speed scales with the hottest card's utilization,
+                // so under load the medallion visibly spins up like a
+                // real cooler. The two fans spin at slightly different
+                // rates so they don't move in lockstep.
+                Item {
+                    id: gpuMedallion
+                    width: 200; height: 110
+                    // Shared hottest-util reading so both fans track it.
+                    property real hottestUtil: {
+                        let u = 10
+                        for (let i = 0; i < backend.gpus.length; ++i)
+                            u = Math.max(u, backend.gpus[i].utilGpuPct || 0)
+                        return u
+                    }
+                    // PCB body.
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.rightMargin: 14  // leave room for the bracket
+                        radius: 10
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.darker(theme.background, 1.1) }
+                            GradientStop { position: 1.0; color: Qt.darker(theme.background, 1.6) }
                         }
-                        RotationAnimation on rotation {
-                            from: 0; to: 360
-                            duration: Math.max(600, 4000 - fan.hottestUtil * 30)
-                            loops: Animation.Infinite
-                            running: !backend.paused
-                        }
-                        // Seven triangular blades radiating from the
-                        // hub, drawn as one Canvas rather than many
-                        // ShapePath children (Shape+Repeater needs an
-                        // Item delegate; Canvas sidesteps the whole
-                        // dance). The Shape wrapper is kept purely so
-                        // the RotationAnimation has a single rotating
-                        // target.
-                        Canvas {
-                            anchors.fill: parent
-                            onPaint: {
-                                const ctx = getContext("2d")
-                                ctx.reset()
-                                ctx.fillStyle = theme.accent
-                                for (let i = 0; i < 7; ++i) {
-                                    const a0 = (i * 51.4 - 10) * Math.PI / 180
-                                    const a1 = (i * 51.4 + 20) * Math.PI / 180
-                                    ctx.beginPath()
-                                    ctx.moveTo(38, 38)
-                                    ctx.lineTo(38 + 32 * Math.cos(a0),
-                                               38 + 32 * Math.sin(a0))
-                                    ctx.lineTo(38 + 32 * Math.cos(a1),
-                                               38 + 32 * Math.sin(a1))
-                                    ctx.closePath()
-                                    ctx.fill()
+                        border.color: theme.accent
+                        border.width: 2
+                        // Top heatsink strip.
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: 10
+                            height: 12
+                            radius: 3
+                            color: Qt.darker(theme.accent, 1.8)
+                            // Heatsink fin lines.
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 3
+                                Repeater {
+                                    model: 24
+                                    delegate: Rectangle {
+                                        width: 1; height: 8
+                                        color: Qt.darker(theme.accent, 2.5)
+                                    }
                                 }
                             }
                         }
-                        // Hub.
-                        Rectangle {
+                        // Two fan openings (circular wells) side by side.
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 10
+                            spacing: 10
+                            Repeater {
+                                model: 2
+                                delegate: Rectangle {
+                                    width: 62; height: 62; radius: 31
+                                    color: Qt.darker(theme.background, 1.6)
+                                    border.color: Qt.darker(theme.accent, 1.5)
+                                    border.width: 1
+                                    // Fan: seven-blade Canvas spinning
+                                    // on a RotationAnimation. Odd fan
+                                    // (index 1) runs 15% faster so the
+                                    // two look independent instead of a
+                                    // reflection.
+                                    Item {
+                                        id: fanWrap
+                                        anchors.centerIn: parent
+                                        width: 54; height: 54
+                                        RotationAnimation on rotation {
+                                            from: 0
+                                            to: index % 2 === 0 ? 360 : -360
+                                            duration: Math.max(500, 4000 - gpuMedallion.hottestUtil * 30)
+                                                      * (index === 1 ? 0.85 : 1.0)
+                                            loops: Animation.Infinite
+                                            running: !backend.paused
+                                        }
+                                        Canvas {
+                                            anchors.fill: parent
+                                            onPaint: {
+                                                const ctx = getContext("2d")
+                                                ctx.reset()
+                                                ctx.fillStyle = theme.accent
+                                                for (let i = 0; i < 7; ++i) {
+                                                    const a0 = (i * 51.4 - 10) * Math.PI / 180
+                                                    const a1 = (i * 51.4 + 20) * Math.PI / 180
+                                                    ctx.beginPath()
+                                                    ctx.moveTo(27, 27)
+                                                    ctx.lineTo(27 + 23 * Math.cos(a0),
+                                                               27 + 23 * Math.sin(a0))
+                                                    ctx.lineTo(27 + 23 * Math.cos(a1),
+                                                               27 + 23 * Math.sin(a1))
+                                                    ctx.closePath()
+                                                    ctx.fill()
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 12; height: 12; radius: 6
+                                            color: Qt.darker(theme.background, 2.0)
+                                            border.color: theme.accent
+                                            border.width: 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // I/O bracket on the right edge, with two "port"
+                    // slots so it reads as a PCIe card.
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.right: parent.right
+                        width: 14
+                        radius: 2
+                        color: Qt.darker(theme.background, 2.0)
+                        border.color: theme.accent
+                        border.width: 1
+                        Column {
                             anchors.centerIn: parent
-                            width: 16; height: 16; radius: 8
-                            color: Qt.darker(theme.background, 1.6)
-                            border.color: theme.accent; border.width: 1
+                            spacing: 6
+                            Rectangle { width: 6; height: 4; color: theme.accent; radius: 1 }
+                            Rectangle { width: 6; height: 4; color: theme.accent; radius: 1 }
                         }
                     }
                 }

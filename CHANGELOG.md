@@ -13,6 +13,19 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.17.2 — 2026-12-13
+
+- About dialog graphic redesigned as a stylised GPU card instead
+  of a bare fan medallion. It now shows a PCB body with a top
+  heatsink strip (24 vertical fin lines), two circular fan wells
+  side by side (each with the seven-blade spinner), and a small
+  I/O bracket with two accent "port" slots on the right edge.
+  The two fans spin on independent RotationAnimations — one
+  clockwise, one counter-clockwise, and the right fan runs 15%
+  faster than the left so they don't move in lockstep. Both
+  speeds still track the hottest card's utilization, so the
+  medallion whirs under load and drifts when idle.
+
 ## 0.17.1 — 2026-12-13
 
 - **Title header** at the top of the window: "GPU Watch" in the
