@@ -89,12 +89,12 @@ jobs:
           # doesn't fail on perfectly good binaries. The AppImage is a few
           # MB larger as a result; acceptable.
           NO_STRIP: '1'
-          # Bundle both X11 and Wayland platform plugins so the AppImage
-          # runs on either stack. On Debian/Ubuntu Qt names them
-          # `libqwayland-generic.so` + `libqwayland-egl.so`; on Arch and
-          # Fedora it's just `libqwayland.so`. The plugin skips names it
-          # can't find, so listing all three is harmless.
-          EXTRA_PLATFORM_PLUGINS: 'libqwayland-generic.so;libqwayland-egl.so;libqwayland.so'
+          # Bundle Ubuntu/Debian's Wayland platform plugins alongside the
+          # default xcb one so the AppImage runs on either stack. The
+          # linuxdeploy-plugin-qt treats each name as required and fails
+          # if one is missing, so only list what the build host actually
+          # ships (Ubuntu 24.04 = `-generic.so` + `-egl.so`).
+          EXTRA_PLATFORM_PLUGINS: 'libqwayland-generic.so;libqwayland-egl.so'
           LDAI_UPDATE_INFORMATION: 'gh-releases-zsync|pmunos3|gpuwatch|latest|gpuwatch-*-x86_64.AppImage.zsync'
         run: |
           # Run them through their --appimage-extract-and-run flag so the
