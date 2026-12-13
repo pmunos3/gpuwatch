@@ -59,6 +59,15 @@ SystemTrayIcon {
             checked: backend.paused
             onTriggered: backend.primaryAction()
         }
+        MenuItem {
+            // Silences only the beep; the red card border and the desktop
+            // notification still fire on a threshold crossing, so a user
+            // who muted won't miss the alert, just the ping.
+            text: qsTr("Mute alert sound")
+            checkable: true
+            checked: backend.audibleAlertsMuted
+            onTriggered: backend.audibleAlertsMuted = !backend.audibleAlertsMuted
+        }
         MenuSeparator {}
         MenuItem {
             text: qsTr("Quit")

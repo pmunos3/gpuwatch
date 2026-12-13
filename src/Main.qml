@@ -56,6 +56,7 @@ ApplicationWindow {
     Shortcut { sequence: "R"; onActivated: backend.refreshNow() }
     Shortcut { sequence: "T"; onActivated: thresholds.opened ? thresholds.close() : thresholds.open() }
     Shortcut { sequence: "H"; onActivated: hostsPopup.opened ? hostsPopup.close() : hostsPopup.open() }
+    Shortcut { sequence: "M"; onActivated: backend.audibleAlertsMuted = !backend.audibleAlertsMuted }
 
     Item {
         anchors.fill: parent
@@ -722,6 +723,7 @@ ApplicationWindow {
                     { keys: "R", action: qsTr("Refresh now") },
                     { keys: "T", action: qsTr("Temperature thresholds") },
                     { keys: "H", action: qsTr("Hosts") },
+                    { keys: "M", action: qsTr("Mute or unmute the alert sound") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

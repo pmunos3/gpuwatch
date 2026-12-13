@@ -93,7 +93,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QGuiApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.15.0");
+    QCoreApplication::setApplicationVersion("0.15.1");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -134,7 +134,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.15.0");
+    app.setApplicationVersion("0.15.1");
     const bool quiet = parser.isSet(quietOpt);
 
     // Matches the window to gpuwatch.desktop, so the compositor (Wayland app_id)
@@ -183,7 +183,10 @@ int main(int argc, char *argv[]) {
     // An audible ping on every fresh crossing; the tray fires a desktop
     // notification in parallel, and the window turns the card red.
     QObject::connect(&backend, &Backend::alertTriggered, &app,
-                     [](const QString &, const QString &, double, double) { playAlertSound(); });
+                     [&backend](const QString &, const QString &, double, double) {
+                         if (!backend.audibleAlertsMuted())
+                             playAlertSound();
+                     });
     backend.start();
 
     QQmlApplicationEngine engine;

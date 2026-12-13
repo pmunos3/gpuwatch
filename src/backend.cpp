@@ -414,6 +414,14 @@ void Backend::setPaused(bool paused) {
     emit pausedChanged();
 }
 
+void Backend::setAudibleAlertsMuted(bool muted) {
+    if (muted == m_audibleAlertsMuted)
+        return;
+    m_audibleAlertsMuted = muted;
+    emit audibleAlertsMutedChanged();
+    saveConfig();
+}
+
 void Backend::start() {
     m_started = true;
     for (auto *src : std::as_const(m_sources))
@@ -848,6 +856,12 @@ void Backend::loadConfig() {
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
     const QJsonObject root = doc.object();
 
+    // Alerts block holds UI-level toggles. Absent → leave at defaults
+    // (audible alerts on).
+    const QJsonObject alerts = root.value("alerts").toObject();
+    if (alerts.contains("audibleMuted"))
+        m_audibleAlertsMuted = alerts.value("audibleMuted").toBool();
+
     // Prometheus block is optional; absent fields keep the current
     // defaults (0 port = disabled, 127.0.0.1 listen).
     const QJsonObject prom = root.value("prometheus").toObject();
@@ -911,6 +925,9 @@ void Backend::saveConfig() {
     for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it)
         thresholds.insert(it.key(), it.value());
 
+    QJsonObject alerts;
+    alerts.insert("audibleMuted", m_audibleAlertsMuted);
+
     QJsonObject prom;
     prom.insert("port", int(m_prometheusPort));
     prom.insert("listen", m_prometheusListen);
@@ -943,6 +960,7 @@ void Backend::saveConfig() {
     QJsonObject root;
     root.insert("thresholds", thresholds);
     root.insert("hosts", hosts);
+    root.insert("alerts", alerts);
     root.insert("prometheus", prom);
     QFile f(m_configPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))

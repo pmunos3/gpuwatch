@@ -13,6 +13,21 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.15.1 — 2026-12-13
+
+- Mute toggle for the audible temperature alert. The red card
+  border and the desktop notification still fire — this only
+  silences the beep, so a muted user doesn't miss the alert, just
+  the ping.
+- Three ways to toggle: tray menu "Mute alert sound" checkbox,
+  keyboard shortcut **M**, or the QML property
+  `backend.audibleAlertsMuted`.
+- Persists across restart via a new `alerts.audibleMuted` field in
+  `config.json`.
+- Help overlay updated to list M alongside the other shortcuts
+  (now seven total: Space, R, T, H, M, ?, Q). docs/help.png
+  regenerated.
+
 ## 0.15.0 — 2026-12-13
 
 - Prometheus exporter. gpuwatch can now expose a text-format

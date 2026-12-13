@@ -22,6 +22,11 @@ class Backend : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QString lastUpdated READ lastUpdated NOTIFY lastUpdatedChanged)
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
+    // Silences the audible beep on a temperature alert. Desktop
+    // notification and the red card border still fire — this only mutes
+    // the sound. Persisted to config.json so it survives a restart.
+    Q_PROPERTY(bool audibleAlertsMuted READ audibleAlertsMuted
+               WRITE setAudibleAlertsMuted NOTIFY audibleAlertsMutedChanged)
     Q_PROPERTY(bool anyAlerting READ anyAlerting NOTIFY alertStateChanged)
     Q_PROPERTY(QVariantMap thresholds READ thresholdsMap NOTIFY thresholdsChanged)
     Q_PROPERTY(double defaultThreshold READ defaultThreshold CONSTANT)
@@ -36,6 +41,9 @@ public:
     QString lastUpdated() const { return m_lastUpdated; }
     bool paused() const { return m_paused; }
     void setPaused(bool paused);
+
+    bool audibleAlertsMuted() const { return m_audibleAlertsMuted; }
+    void setAudibleAlertsMuted(bool muted);
 
     bool anyAlerting() const { return !m_alertingUuids.isEmpty(); }
     QVariantMap thresholdsMap() const;
@@ -96,6 +104,7 @@ signals:
     void errorChanged();
     void lastUpdatedChanged();
     void pausedChanged();
+    void audibleAlertsMutedChanged();
     void thresholdsChanged();
     void alertStateChanged();
     void alertTriggered(const QString &uuid, const QString &name, double celsius, double threshold);
@@ -126,6 +135,7 @@ private:
     QString m_error;
     QString m_lastUpdated;
     bool m_paused = false;
+    bool m_audibleAlertsMuted = false;
     bool m_started = false;
 
     QString m_configPath;
