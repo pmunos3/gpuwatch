@@ -33,8 +33,18 @@ class Backend : public QObject {
     Q_PROPERTY(bool audibleAlertsMuted READ audibleAlertsMuted
                WRITE setAudibleAlertsMuted NOTIFY audibleAlertsMutedChanged)
     Q_PROPERTY(bool anyAlerting READ anyAlerting NOTIFY alertStateChanged)
+    // Legacy: temperature-only threshold map, kept for existing QML
+    // bindings and tests. Prefer thresholdsAll() going forward, which
+    // returns every axis — temp, fanPct, powerPct, utilPct.
     Q_PROPERTY(QVariantMap thresholds READ thresholdsMap NOTIFY thresholdsChanged)
+    // Per-axis thresholds, keyed by UUID → {temp, fanPct, powerPct, utilPct}.
+    // Values missing from a card's entry fall back to their defaults.
+    Q_PROPERTY(QVariantMap thresholdsAll READ thresholdsAll NOTIFY thresholdsChanged)
     Q_PROPERTY(double defaultThreshold READ defaultThreshold CONSTANT)
+    Q_PROPERTY(QVariantMap defaultThresholds READ defaultThresholds CONSTANT)
+    // UUID of the GPU recommended for a new workload (lowest current
+    // load across temp/util/VRAM/fan). Empty when no GPUs are reporting.
+    Q_PROPERTY(QString recommendedGpu READ recommendedGpu NOTIFY recommendedGpuChanged)
     Q_PROPERTY(QVariantList hosts READ hosts NOTIFY hostsChanged)
 
 public:
@@ -68,9 +78,20 @@ public:
 
     bool anyAlerting() const { return !m_alertingUuids.isEmpty(); }
     QVariantMap thresholdsMap() const;
-    double defaultThreshold() const { return kDefaultThreshold; }
+    QVariantMap thresholdsAll() const;
+    QVariantMap defaultThresholds() const;
+    double defaultThreshold() const { return kDefaultTempC; }
+    QString recommendedGpu() const { return m_recommendedUuid; }
 
-    static constexpr double kDefaultThreshold = 80.0;
+    // Per-axis defaults. Temperature stays at 80 °C (the long-lived
+    // alert ceiling). Fan 90 %, power 95 % of TDP, util 95 % mirror
+    // what most dashboards warn at before a workload redistributes.
+    static constexpr double kDefaultTempC    = 80.0;
+    static constexpr double kDefaultFanPct   = 90.0;
+    static constexpr double kDefaultPowerPct = 95.0;
+    static constexpr double kDefaultUtilPct  = 95.0;
+    // Legacy alias; older QML/tests still reference kDefaultThreshold.
+    static constexpr double kDefaultThreshold = kDefaultTempC;
     static constexpr double kHysteresis = 3.0;
     // How many samples to keep for the per-GPU sparkline. One per second, so
     // 60 covers the last minute — enough to see a ramp or a spike without
@@ -84,8 +105,16 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void primaryAction();  // toggles paused
     Q_INVOKABLE void refreshNow();
+    // Legacy convenience — sets only the temperature axis.
     Q_INVOKABLE void setThreshold(const QString &uuid, double celsius);
     Q_INVOKABLE double thresholdFor(const QString &uuid) const;
+    // Per-axis set/get. `axis` is one of "temp", "fanPct", "powerPct",
+    // "utilPct"; any other value is ignored. A setAxis that lands on
+    // its default removes the override. resetThresholds clears every
+    // axis for a UUID.
+    Q_INVOKABLE void setThresholdAxis(const QString &uuid, const QString &axis, double value);
+    Q_INVOKABLE double thresholdAxis(const QString &uuid, const QString &axis) const;
+    Q_INVOKABLE void resetThresholds(const QString &uuid);
 
     // Remote hosts over SSH. displayName defaults to alias when empty.
     Q_INVOKABLE void addHost(const QString &alias, const QString &displayName = QString());
@@ -147,9 +176,18 @@ signals:
     void audibleAlertsMutedChanged();
     void thresholdsChanged();
     void alertStateChanged();
+    // Emitted when a card crosses its temperature threshold. Kept for
+    // backwards compatibility — a per-axis alert sender is on
+    // alertTriggeredAxis.
     void alertTriggered(const QString &uuid, const QString &name, double celsius, double threshold);
     void alertCleared(const QString &uuid, const QString &name);
+    // Emitted when any axis (temp, fanPct, powerPct, utilPct) crosses
+    // for a card. value/threshold carry that axis's reading.
+    void alertTriggeredAxis(const QString &uuid, const QString &name, const QString &axis,
+                            double value, double threshold);
+    void alertClearedAxis(const QString &uuid, const QString &name, const QString &axis);
     void hostsChanged();
+    void recommendedGpuChanged();
 
 private:
     void loadConfig();
@@ -182,7 +220,18 @@ private:
     bool m_started = false;
 
     QString m_configPath;
-    QHash<QString, double> m_thresholds;
+    // Per-UUID per-axis thresholds. Inner key is one of the axis
+    // slugs (see kAxisNames in backend.cpp). An axis entry missing
+    // from the inner hash means "use the default for that axis".
+    QHash<QString, QHash<QString, double>> m_thresholds;
+    // Updates m_recommendedUuid from the current m_gpus snapshot and
+    // emits recommendedGpuChanged when it shifts. Called from the
+    // end of aggregate().
+    void updateRecommendedGpu();
+    QString m_recommendedUuid;
+    // Tracks (uuid, axis) pairs currently alerting so we can diff
+    // across ticks and fire alertTriggeredAxis / alertClearedAxis.
+    QSet<QString> m_alertingAxisKeys;  // "<uuid>|<axis>"
     // Prometheus settings. loadConfig overwrites these from disk; main.cpp
     // reads them to decide whether to spin up PrometheusServer.
     quint16 m_prometheusPort = 0;

@@ -13,6 +13,33 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.18.0 — 2026-12-13
+
+- **Per-axis alert thresholds.** Temperature stays; fan %, power
+  (as % of TDP where the vendor reports a cap, raw W otherwise)
+  and GPU util % each get their own ceiling with the same
+  hysteresis and stale-host carry-through as temp. Alerts fire
+  when ANY axis crosses. Legacy `setThreshold`/`thresholdFor`
+  still work (they map to the temp axis) so existing bindings
+  are untouched. Each row now carries `alertAxes`, `thresholdAxes`
+  and `alertingAxes` for granular QML + log readouts, and a new
+  `alertTriggeredAxis(uuid, name, axis, value, threshold)` signal
+  lands alongside the existing per-uuid pair.
+- **Threshold dialog redesigned.** One row per card with four
+  spin boxes (Temp °C / Fan % / Power % / Util %), a per-card
+  Reset button, and "Reset all to defaults" instead of a global
+  "Reset all" that only touched temperature.
+- **Workload-hint badge.** Each tick the backend scores every
+  live GPU by free VRAM (45 %), free util (30 %), thermal
+  headroom to 90 °C (15 %) and free fan (10 %). The winning
+  card shows a small accent-coloured "✦ Pick next job" badge
+  next to its name — hidden on single-GPU hosts. `backend.recommendedGpu`
+  is exposed as a Q_PROPERTY with its own change signal.
+- Config migration: old `{"thresholds": {uuid: 80}}` reads
+  cleanly as a temp-only override; new writes use the nested
+  `{"thresholds": {uuid: {temp, fanPct, powerPct, utilPct}}}`
+  shape with defaults omitted to keep configs small.
+
 ## 0.17.8 — 2026-12-13
 
 - Fix the v0.17.7 orphan-killer that was killing itself. The

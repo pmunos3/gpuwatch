@@ -651,6 +651,71 @@ private slots:
         QVERIFY(b.history("nope").isEmpty());
     }
 
+    void perAxisThresholdsRoundTrip() {
+        // The new per-axis API: setThresholdAxis/thresholdAxis, with
+        // resetThresholds clearing every axis. Defaults come from
+        // defaultThresholds. The legacy setThreshold/thresholdFor pair
+        // still works and maps to the temp axis — key for backwards
+        // compat with existing QML + tests.
+        Backend b;
+        // Defaults when nothing is set.
+        QCOMPARE(b.thresholdAxis("u1", "temp"),     Backend::kDefaultTempC);
+        QCOMPARE(b.thresholdAxis("u1", "fanPct"),   Backend::kDefaultFanPct);
+        QCOMPARE(b.thresholdAxis("u1", "powerPct"), Backend::kDefaultPowerPct);
+        QCOMPARE(b.thresholdAxis("u1", "utilPct"),  Backend::kDefaultUtilPct);
+
+        b.setThresholdAxis("u1", "temp", 75);
+        b.setThresholdAxis("u1", "fanPct", 60);
+        QCOMPARE(b.thresholdAxis("u1", "temp"),   75.0);
+        QCOMPARE(b.thresholdAxis("u1", "fanPct"), 60.0);
+        // Legacy mirror: thresholdFor() == the temp axis.
+        QCOMPARE(b.thresholdFor("u1"), 75.0);
+
+        // Setting exactly the default removes the override (so the
+        // persisted config stays small). resetThresholds wipes the
+        // whole uuid entry.
+        b.resetThresholds("u1");
+        QCOMPARE(b.thresholdAxis("u1", "temp"),   Backend::kDefaultTempC);
+        QCOMPARE(b.thresholdAxis("u1", "fanPct"), Backend::kDefaultFanPct);
+    }
+
+    void thresholdAxisClampsToRange() {
+        // Each axis clamps to its own range: temp 30..110 °C, the
+        // percentage axes 0..100. Unknown axis names are ignored.
+        Backend b;
+        b.setThresholdAxis("u2", "temp", 9999);
+        QCOMPARE(b.thresholdAxis("u2", "temp"), 110.0);
+        b.setThresholdAxis("u2", "temp", -5);
+        QCOMPARE(b.thresholdAxis("u2", "temp"), 30.0);
+        b.setThresholdAxis("u2", "fanPct", 150);
+        QCOMPARE(b.thresholdAxis("u2", "fanPct"), 100.0);
+        b.setThresholdAxis("u2", "utilPct", -1);
+        QCOMPARE(b.thresholdAxis("u2", "utilPct"), 0.0);
+        // Unknown axis: no-op.
+        b.setThresholdAxis("u2", "notAnAxis", 42);
+        QCOMPARE(b.thresholdAxis("u2", "notAnAxis"), 0.0);
+    }
+
+    void legacyFlatThresholdConfigMigrates() {
+        // Old-shape config: {"thresholds": {"uuid": 73.5}}. Load it
+        // via setConfigPath and verify the temperature axis is
+        // populated from that bare number.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfg = dir.filePath("config.json");
+        QFile f(cfg);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"JSON({"thresholds":{"GPU-ABC":73.5}})JSON");
+        f.close();
+
+        Backend b;
+        b.setConfigPath(cfg);
+        QCOMPARE(b.thresholdFor("GPU-ABC"), 73.5);
+        QCOMPARE(b.thresholdAxis("GPU-ABC", "temp"), 73.5);
+        // Other axes still at defaults.
+        QCOMPARE(b.thresholdAxis("GPU-ABC", "fanPct"), Backend::kDefaultFanPct);
+    }
+
     void timedMuteExpiresAndClears() {
         Backend b;
         QVERIFY(!b.audibleAlertsMuted());

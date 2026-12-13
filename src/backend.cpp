@@ -15,6 +15,15 @@
 
 #include "gpusource.h"
 
+// Forward declarations for the per-axis helpers defined below the
+// member functions that use them (aggregate / applyAlerts /
+// updateRecommendedGpu). Keeps the definitions next to the threshold
+// code they support without reordering the whole file.
+static const QStringList &axisNames();
+static double defaultForAxis(const QString &axis);
+static std::pair<double, double> axisRange(const QString &axis);
+static double readAxis(const QVariantMap &row, const QString &axis);
+
 Backend::~Backend() {
     // Detach every source from Backend's slots BEFORE tearing them down.
     // Each ~GpuSource calls QProcess::waitForFinished, which pumps the
@@ -713,34 +722,166 @@ void Backend::aggregate() {
             m_gpus.append(row);
         }
     }
+    updateRecommendedGpu();
+}
+
+void Backend::updateRecommendedGpu() {
+    // Pick the GPU with the most headroom for a new workload. Scoring
+    // is deliberately simple: more free VRAM, lower utilisation,
+    // lower temperature and lower fan each contribute. Offline hosts
+    // and GPUs below the "live data" bar are skipped — we don't want
+    // to recommend a card we can't see.
+    //
+    // The weights roughly mirror what a human picks by eye: VRAM-free
+    // matters most (a loaded card will OOM before anything else),
+    // then util, then thermal + fan headroom as tiebreakers.
+    double best = -1.0;
+    QString bestUuid;
+    for (const QVariant &v : std::as_const(m_gpus)) {
+        const QVariantMap r = v.toMap();
+        if (r.value("hostStatus").toString() == "offline") continue;
+        const double memUsed  = r.value("memoryUsedMiB").toDouble();
+        const double memTotal = r.value("memoryTotalMiB").toDouble();
+        if (memTotal <= 0.0) continue;  // Intel iGPU often reports no total
+        const double vramFreePct = 100.0 * (1.0 - std::clamp(memUsed / memTotal, 0.0, 1.0));
+        const double utilFreePct = 100.0 - std::clamp(r.value("utilGpuPct").toDouble(), 0.0, 100.0);
+        const double tempC = r.value("tempCelsius").toDouble();
+        // Headroom from 90 °C, normalised to 0..100. 60 °C → 50 pts;
+        // 85 °C → ~6 pts; above 90 → 0.
+        const double tempHead = std::clamp((90.0 - tempC) / 60.0 * 100.0, 0.0, 100.0);
+        const double fanFreePct = 100.0 - std::clamp(r.value("fanPct").toDouble(), 0.0, 100.0);
+        const double score = 0.45 * vramFreePct
+                           + 0.30 * utilFreePct
+                           + 0.15 * tempHead
+                           + 0.10 * fanFreePct;
+        if (score > best) {
+            best = score;
+            bestUuid = r.value("uuid").toString();
+        }
+    }
+    // Stamp the badge on the winning row so QML binds don't need a
+    // second lookup by UUID.
+    for (int i = 0; i < m_gpus.size(); ++i) {
+        QVariantMap r = m_gpus[i].toMap();
+        r["recommended"] = (r.value("uuid").toString() == bestUuid && !bestUuid.isEmpty());
+        m_gpus[i] = r;
+    }
+    if (bestUuid != m_recommendedUuid) {
+        m_recommendedUuid = bestUuid;
+        emit recommendedGpuChanged();
+    }
 }
 
 void Backend::applyAlerts() {
     QSet<QString> nowAlerting;
+    QSet<QString> nowAlertingAxis;   // "<uuid>|<axis>" pairs
+    // For the legacy per-uuid `alertTriggered(…, celsius, threshold)`
+    // signal we need the temperature reading + its threshold for the
+    // cards that fired. Collect once, emit in the diff pass below.
+    QHash<QString, double> tempAtUuid, tempThresholdAtUuid;
+
     for (int i = 0; i < m_gpus.size(); ++i) {
         QVariantMap row = m_gpus[i].toMap();
         const QString uuid = row.value("uuid").toString();
-        const double temp = row.value("tempCelsius").toDouble();
-        const double threshold = thresholdFor(uuid);
-        const bool wasAlerting = m_alertingUuids.contains(uuid);
         // An offline host can't be trusted to clear an alert (we're looking at
-        // stale rows); leave the existing alert state alone for its GPUs.
+        // stale rows); carry the existing alert state through for its GPUs.
         const bool stale = row.value("hostStatus").toString() == "offline";
-        bool alerting;
-        if (stale) {
-            alerting = wasAlerting;
-        } else if (wasAlerting) {
-            alerting = temp > (threshold - kHysteresis);
-        } else {
-            alerting = temp > threshold;
+        const bool uuidWasAlerting = m_alertingUuids.contains(uuid);
+        bool uuidNow = false;
+        QVariantMap perAxisAlert;      // axis → bool, for QML
+        QVariantMap perAxisThreshold;  // axis → threshold, for QML tooltips
+        for (const QString &axis : axisNames()) {
+            const double value = readAxis(row, axis);
+            // Axes the vendor doesn't fill report 0 — skip those so an
+            // Intel iGPU doesn't scream "fan 0% < 90%". The temp axis
+            // follows the same convention (0 = N/A for Intel).
+            if (value <= 0.0) {
+                perAxisAlert.insert(axis, false);
+                perAxisThreshold.insert(axis, thresholdAxis(uuid, axis));
+                continue;
+            }
+            const double threshold = thresholdAxis(uuid, axis);
+            const QString axisKey = uuid + '|' + axis;
+            const bool wasAlerting = m_alertingAxisKeys.contains(axisKey);
+            bool alerting;
+            if (stale) {
+                alerting = wasAlerting;
+            } else if (wasAlerting) {
+                alerting = value > (threshold - kHysteresis);
+            } else {
+                alerting = value > threshold;
+            }
+            perAxisAlert.insert(axis, alerting);
+            perAxisThreshold.insert(axis, threshold);
+            if (alerting) {
+                nowAlertingAxis.insert(axisKey);
+                uuidNow = true;
+            }
         }
-        row["tempAlert"] = alerting;
-        row["threshold"] = threshold;
+        row["alertAxes"]      = perAxisAlert;       // {axis: bool}
+        row["thresholdAxes"]  = perAxisThreshold;   // {axis: value}
+        // Legacy fields — temperature only, so the on-card red border
+        // code and existing tests keep working. QML can switch to
+        // alertAxes.temp at its leisure.
+        row["tempAlert"]      = perAxisAlert.value("temp").toBool();
+        row["threshold"]      = perAxisThreshold.value("temp").toDouble();
+        // "Any axis alerting" — set for every alerting axis the card has.
+        row["anyAxisAlert"]   = uuidNow;
+        // Human-readable list for tooltips: "temp, fan"
+        QStringList firing;
+        for (const QString &a : axisNames())
+            if (perAxisAlert.value(a).toBool()) firing.append(a);
+        row["alertingAxes"]   = firing;
         m_gpus[i] = row;
-        if (alerting)
+        if (uuidNow) {
             nowAlerting.insert(uuid);
+            tempAtUuid[uuid]           = row.value("tempCelsius").toDouble();
+            tempThresholdAtUuid[uuid]  = perAxisThreshold.value("temp").toDouble();
+        }
+        Q_UNUSED(uuidWasAlerting);
     }
 
+    // Diff per-axis alert state and emit the granular signals.
+    for (const QString &key : nowAlertingAxis) {
+        if (!m_alertingAxisKeys.contains(key)) {
+            const int sep = key.indexOf('|');
+            const QString uuid = key.left(sep);
+            const QString axis = key.mid(sep + 1);
+            // Find the name + value for the signal payload.
+            QString name;
+            double value = 0.0;
+            for (const QVariant &v : std::as_const(m_gpus)) {
+                const QVariantMap r = v.toMap();
+                if (r.value("uuid").toString() == uuid) {
+                    name = r.value("name").toString();
+                    value = readAxis(r, axis);
+                    break;
+                }
+            }
+            emit alertTriggeredAxis(uuid, name, axis, value, thresholdAxis(uuid, axis));
+        }
+    }
+    for (const QString &key : m_alertingAxisKeys) {
+        if (!nowAlertingAxis.contains(key)) {
+            const int sep = key.indexOf('|');
+            const QString uuid = key.left(sep);
+            const QString axis = key.mid(sep + 1);
+            QString name;
+            for (const QVariant &v : std::as_const(m_gpus)) {
+                const QVariantMap r = v.toMap();
+                if (r.value("uuid").toString() == uuid) {
+                    name = r.value("name").toString();
+                    break;
+                }
+            }
+            emit alertClearedAxis(uuid, name, axis);
+        }
+    }
+    m_alertingAxisKeys = nowAlertingAxis;
+
+    // Legacy per-uuid signals — emit for uuids that crossed the
+    // uuid-level threshold (ANY axis alerting). Tests + sound + tray
+    // continue to listen here.
     const QSet<QString> previous = m_alertingUuids;
     const bool wasAny = !previous.isEmpty();
     for (const QVariant &v : std::as_const(m_gpus)) {
@@ -749,11 +890,13 @@ void Backend::applyAlerts() {
         const QString name = row.value("name").toString();
         const bool now = nowAlerting.contains(uuid);
         const bool before = previous.contains(uuid);
-        if (now && !before)
-            emit alertTriggered(uuid, name, row.value("tempCelsius").toDouble(),
-                                row.value("threshold").toDouble());
-        else if (!now && before)
+        if (now && !before) {
+            emit alertTriggered(uuid, name,
+                                tempAtUuid.value(uuid),
+                                tempThresholdAtUuid.value(uuid));
+        } else if (!now && before) {
             emit alertCleared(uuid, name);
+        }
     }
     m_alertingUuids = nowAlerting;
     if (wasAny != !nowAlerting.isEmpty())
@@ -819,25 +962,128 @@ void Backend::applyAlerts() {
     m_logFile.flush();
 }
 
+// Canonical axis slugs used by threshold storage, setThresholdAxis/
+// thresholdAxis, applyAlerts and the per-axis alert signals. Keep
+// this and defaultForAxis()/axisRange() in sync when adding axes.
+static const QStringList &axisNames() {
+    static const QStringList names{"temp", "fanPct", "powerPct", "utilPct"};
+    return names;
+}
+
+static double defaultForAxis(const QString &axis) {
+    if (axis == "temp")     return Backend::kDefaultTempC;
+    if (axis == "fanPct")   return Backend::kDefaultFanPct;
+    if (axis == "powerPct") return Backend::kDefaultPowerPct;
+    if (axis == "utilPct")  return Backend::kDefaultUtilPct;
+    return 0.0;
+}
+
+static std::pair<double, double> axisRange(const QString &axis) {
+    // temp: 30..110 °C (same as the old clamp). Everything else is a
+    // percentage: 0..100.
+    if (axis == "temp") return {30.0, 110.0};
+    return {0.0, 100.0};
+}
+
+// Current reading for an axis from a gpu row. Centralised so both
+// applyAlerts and updateRecommendedGpu read the same thing.
+static double readAxis(const QVariantMap &row, const QString &axis) {
+    if (axis == "temp")     return row.value("tempCelsius").toDouble();
+    if (axis == "fanPct")   return row.value("fanPct").toDouble();
+    if (axis == "utilPct")  return row.value("utilGpuPct").toDouble();
+    if (axis == "powerPct") {
+        // Convert "123.45 W" + "170 W" cap into % of TDP. The vendor
+        // doesn't always report a cap (Intel iGPU, headless NVIDIA);
+        // fall back to raw watts in those cases and let the user tune.
+        const double watts = row.value("power").toString().split(' ').value(0).toDouble();
+        const double cap   = row.value("powerLimit").toString().split(' ').value(0).toDouble();
+        return (cap > 0.0) ? (watts / cap) * 100.0 : watts;
+    }
+    return 0.0;
+}
+
 double Backend::thresholdFor(const QString &uuid) const {
+    return thresholdAxis(uuid, QStringLiteral("temp"));
+}
+
+double Backend::thresholdAxis(const QString &uuid, const QString &axis) const {
     const auto it = m_thresholds.constFind(uuid);
-    return it == m_thresholds.constEnd() ? kDefaultThreshold : *it;
+    if (it == m_thresholds.constEnd())
+        return defaultForAxis(axis);
+    const auto ax = it->constFind(axis);
+    return ax == it->constEnd() ? defaultForAxis(axis) : *ax;
 }
 
 QVariantMap Backend::thresholdsMap() const {
+    // Legacy map: temperature-only, {uuid: tempC}. Kept so the existing
+    // QML threshold dialog + tests keep working during the transition.
     QVariantMap m;
-    for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it)
-        m.insert(it.key(), it.value());
+    for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it) {
+        const auto t = it->constFind(QStringLiteral("temp"));
+        if (t != it->constEnd())
+            m.insert(it.key(), *t);
+    }
+    return m;
+}
+
+QVariantMap Backend::thresholdsAll() const {
+    // Nested map {uuid: {axis: value}}. Missing axes fall back to
+    // defaults; QML can look them up individually via thresholdAxis.
+    QVariantMap out;
+    for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it) {
+        QVariantMap inner;
+        for (auto ax = it->constBegin(); ax != it->constEnd(); ++ax)
+            inner.insert(ax.key(), ax.value());
+        out.insert(it.key(), inner);
+    }
+    return out;
+}
+
+QVariantMap Backend::defaultThresholds() const {
+    QVariantMap m;
+    for (const QString &a : axisNames())
+        m.insert(a, defaultForAxis(a));
     return m;
 }
 
 void Backend::setThreshold(const QString &uuid, double celsius) {
+    setThresholdAxis(uuid, QStringLiteral("temp"), celsius);
+}
+
+void Backend::setThresholdAxis(const QString &uuid, const QString &axis, double value) {
     if (uuid.isEmpty())
         return;
-    const double v = std::clamp(celsius, 30.0, 110.0);
-    if (!m_thresholds.contains(uuid) && qFuzzyCompare(v, kDefaultThreshold))
+    if (!axisNames().contains(axis))
         return;
-    m_thresholds.insert(uuid, v);
+    const auto [lo, hi] = axisRange(axis);
+    const double v = std::clamp(value, lo, hi);
+    // Landing exactly on the default removes the override — keeps the
+    // persisted config small and portable across identical-model cards.
+    QHash<QString, double> &axes = m_thresholds[uuid];
+    const double current = axes.contains(axis) ? axes.value(axis) : defaultForAxis(axis);
+    if (qFuzzyCompare(v, current))
+        return;
+    if (qFuzzyCompare(v, defaultForAxis(axis))) {
+        axes.remove(axis);
+        if (axes.isEmpty())
+            m_thresholds.remove(uuid);
+    } else {
+        axes.insert(axis, v);
+    }
+    emit thresholdsChanged();
+    saveConfig();
+    if (!m_gpus.isEmpty()) {
+        applyAlerts();
+        emit gpusChanged();
+    }
+}
+
+void Backend::resetThresholds(const QString &uuid) {
+    if (uuid.isEmpty())
+        return;
+    if (!m_thresholds.contains(uuid))
+        return;
+    m_thresholds.remove(uuid);
     emit thresholdsChanged();
     saveConfig();
     if (!m_gpus.isEmpty()) {
@@ -1135,11 +1381,31 @@ void Backend::loadConfig() {
     if (prom.contains("listen"))
         m_prometheusListen = prom.value("listen").toString();
 
+    // Thresholds moved from flat {uuid: celsius} to nested
+    // {uuid: {axis: value}} in v0.18. Load both: a bare number is
+    // treated as the temperature axis.
     const QJsonObject thresholds = root.value("thresholds").toObject();
     m_thresholds.clear();
     for (auto it = thresholds.begin(); it != thresholds.end(); ++it) {
-        const double v = std::clamp(it.value().toDouble(kDefaultThreshold), 30.0, 110.0);
-        m_thresholds.insert(it.key(), v);
+        const QJsonValue v = it.value();
+        QHash<QString, double> axes;
+        if (v.isObject()) {
+            const QJsonObject obj = v.toObject();
+            for (const QString &axis : axisNames()) {
+                if (!obj.contains(axis)) continue;
+                const auto [lo, hi] = axisRange(axis);
+                const double val = std::clamp(obj.value(axis).toDouble(defaultForAxis(axis)), lo, hi);
+                if (!qFuzzyCompare(val, defaultForAxis(axis)))
+                    axes.insert(axis, val);
+            }
+        } else if (v.isDouble()) {
+            // Legacy single-double = temperature in °C.
+            const double val = std::clamp(v.toDouble(kDefaultTempC), 30.0, 110.0);
+            if (!qFuzzyCompare(val, kDefaultTempC))
+                axes.insert("temp", val);
+        }
+        if (!axes.isEmpty())
+            m_thresholds.insert(it.key(), axes);
     }
 
     const QJsonArray hosts = root.value("hosts").toArray();
@@ -1186,8 +1452,13 @@ void Backend::saveConfig() {
     QDir().mkpath(QFileInfo(m_configPath).absolutePath());
 
     QJsonObject thresholds;
-    for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it)
-        thresholds.insert(it.key(), it.value());
+    for (auto it = m_thresholds.constBegin(); it != m_thresholds.constEnd(); ++it) {
+        QJsonObject axes;
+        for (auto ax = it->constBegin(); ax != it->constEnd(); ++ax)
+            axes.insert(ax.key(), ax.value());
+        if (!axes.isEmpty())
+            thresholds.insert(it.key(), axes);
+    }
 
     QJsonObject alerts;
     alerts.insert("audibleMuted", m_audibleAlertsMuted);

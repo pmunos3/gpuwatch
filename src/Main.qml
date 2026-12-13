@@ -281,12 +281,46 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.alignment: Qt.AlignTop
                                     spacing: 3
-                                    Label {
-                                        text: "#" + modelData.index + "  " + modelData.name
-                                        font.pixelSize: 16
-                                        font.bold: true
+                                    RowLayout {
+                                        spacing: 8
                                         Layout.fillWidth: true
-                                        elide: Text.ElideRight
+                                        Label {
+                                            text: "#" + modelData.index + "  " + modelData.name
+                                            font.pixelSize: 16
+                                            font.bold: true
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                        }
+                                        // "Best for next workload" badge: shown on the card
+                                        // with the most headroom across temp / util / VRAM /
+                                        // fan. Picker hints align with the ollama-pick-gpu.sh
+                                        // scoring but live in the backend so every machine
+                                        // agrees. Hidden on single-GPU hosts — pointless.
+                                        Rectangle {
+                                            visible: !!modelData.recommended && backend.gpus.length > 1
+                                            Layout.alignment: Qt.AlignVCenter
+                                            radius: 10
+                                            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+                                            border.color: theme.accent
+                                            border.width: 1
+                                            implicitHeight: badgeText.implicitHeight + 6
+                                            implicitWidth:  badgeText.implicitWidth + 16
+                                            Label {
+                                                id: badgeText
+                                                anchors.centerIn: parent
+                                                text: "✦ " + qsTr("Pick next job")
+                                                color: theme.accent
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                            }
+                                            ToolTip.text: qsTr("Most free VRAM and lowest load — best candidate for a new CUDA/Ollama job")
+                                            ToolTip.visible: badgeMouse.containsMouse
+                                            MouseArea {
+                                                id: badgeMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                            }
+                                        }
                                     }
                                     Label {
                                         text: win.fmt(modelData.uuid)
@@ -924,48 +958,86 @@ ApplicationWindow {
             LayoutMirroring.childrenInherit: true
 
             Label {
-                text: qsTr("Temperature alert thresholds")
+                text: qsTr("Alert thresholds")
                 font.pixelSize: 16
                 font.bold: true
             }
             Label {
-                text: qsTr("Default is %1°C. Each card alerts when it crosses its own value.")
-                      .arg(backend.defaultThreshold)
+                text: qsTr("Each card alerts when any axis crosses its threshold. Defaults: %1°C temp, %2% fan, %3% power, %4% util.")
+                      .arg(backend.defaultThresholds.temp)
+                      .arg(backend.defaultThresholds.fanPct)
+                      .arg(backend.defaultThresholds.powerPct)
+                      .arg(backend.defaultThresholds.utilPct)
                 color: win.subtleFg
                 font.pixelSize: 12
+                wrapMode: Text.WordWrap
+                Layout.preferredWidth: 640
             }
 
             Repeater {
                 model: backend.gpus
-                delegate: RowLayout {
+                delegate: ColumnLayout {
                     required property var modelData
-                    spacing: 16
+                    spacing: 6
                     Layout.fillWidth: true
 
                     Label {
                         text: "#" + modelData.index + "  " + modelData.name
-                        Layout.preferredWidth: 280
+                        font.bold: true
                         elide: Text.ElideRight
+                        Layout.preferredWidth: 640
                     }
-                    SpinBox {
-                        objectName: "threshold_" + modelData.index
-                        from: 30
-                        to: 110
-                        editable: true
-                        value: Math.round(modelData.threshold || backend.defaultThreshold)
-                        onValueModified: backend.setThreshold(modelData.uuid, value)
-                        Layout.preferredWidth: 140
-                    }
-                    Label {
-                        text: "°C"
-                        color: win.subtleFg
-                    }
-                    Button {
-                        text: qsTr("Reset")
-                        objectName: "reset_" + modelData.index
-                        flat: true
-                        onClicked: backend.setThreshold(modelData.uuid, backend.defaultThreshold)
-                        Material.roundedScale: theme.radius
+                    RowLayout {
+                        spacing: 10
+                        Layout.fillWidth: true
+                        // Temperature °C, 30..110
+                        Label { text: qsTr("Temp"); Layout.preferredWidth: 46; color: win.subtleFg }
+                        SpinBox {
+                            objectName: "threshold_" + modelData.index
+                            from: 30; to: 110; editable: true
+                            value: Math.round(backend.thresholdAxis(modelData.uuid, "temp"))
+                            onValueModified: backend.setThresholdAxis(modelData.uuid, "temp", value)
+                            Layout.preferredWidth: 110
+                        }
+                        Label { text: "°C"; color: win.subtleFg; Layout.preferredWidth: 22 }
+                        // Fan %
+                        Label { text: qsTr("Fan"); Layout.preferredWidth: 32; color: win.subtleFg }
+                        SpinBox {
+                            objectName: "thresholdFan_" + modelData.index
+                            from: 0; to: 100; editable: true
+                            value: Math.round(backend.thresholdAxis(modelData.uuid, "fanPct"))
+                            onValueModified: backend.setThresholdAxis(modelData.uuid, "fanPct", value)
+                            Layout.preferredWidth: 90
+                        }
+                        Label { text: "%"; color: win.subtleFg; Layout.preferredWidth: 14 }
+                        // Power % of TDP
+                        Label { text: qsTr("Power"); Layout.preferredWidth: 46; color: win.subtleFg }
+                        SpinBox {
+                            objectName: "thresholdPower_" + modelData.index
+                            from: 0; to: 100; editable: true
+                            value: Math.round(backend.thresholdAxis(modelData.uuid, "powerPct"))
+                            onValueModified: backend.setThresholdAxis(modelData.uuid, "powerPct", value)
+                            Layout.preferredWidth: 90
+                        }
+                        Label { text: "%"; color: win.subtleFg; Layout.preferredWidth: 14 }
+                        // Util %
+                        Label { text: qsTr("Util"); Layout.preferredWidth: 34; color: win.subtleFg }
+                        SpinBox {
+                            objectName: "thresholdUtil_" + modelData.index
+                            from: 0; to: 100; editable: true
+                            value: Math.round(backend.thresholdAxis(modelData.uuid, "utilPct"))
+                            onValueModified: backend.setThresholdAxis(modelData.uuid, "utilPct", value)
+                            Layout.preferredWidth: 90
+                        }
+                        Label { text: "%"; color: win.subtleFg; Layout.preferredWidth: 14 }
+                        // Per-card reset to defaults (every axis at once)
+                        Button {
+                            text: qsTr("Reset")
+                            objectName: "reset_" + modelData.index
+                            flat: true
+                            onClicked: backend.resetThresholds(modelData.uuid)
+                            Material.roundedScale: theme.radius
+                        }
                     }
                 }
             }
@@ -973,11 +1045,11 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Button {
-                    text: qsTr("Reset all")
+                    text: qsTr("Reset all to defaults")
                     flat: true
                     onClicked: {
                         for (let i = 0; i < backend.gpus.length; ++i)
-                            backend.setThreshold(backend.gpus[i].uuid, backend.defaultThreshold)
+                            backend.resetThresholds(backend.gpus[i].uuid)
                     }
                     Material.roundedScale: theme.radius
                 }
