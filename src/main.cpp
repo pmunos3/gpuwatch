@@ -3,10 +3,12 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
@@ -14,10 +16,20 @@
 #include "theme.h"
 #include "translator.h"
 
+namespace {
+// A short, unobtrusive beep from the freedesktop sound theme ("bell" or the
+// system's warning sound). startDetached fails quietly if the player isn't
+// installed, so a machine without libcanberra just stays silent.
+void playAlertSound() {
+    if (!QProcess::startDetached("canberra-gtk-play", {"-i", "dialog-warning"}))
+        QProcess::startDetached("paplay", {"/usr/share/sounds/freedesktop/stereo/bell.oga"});
+}
+} // namespace
+
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.8.4");
+    app.setApplicationVersion("0.9.0");
 
     // Matches the window to gpuwatch.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -34,6 +46,10 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    // An audible ping on every fresh crossing; the tray fires a desktop
+    // notification in parallel, and the window turns the card red.
+    QObject::connect(&backend, &Backend::alertTriggered, &app,
+                     [](const QString &, const QString &, double, double) { playAlertSound(); });
     backend.start();
 
     QQmlApplicationEngine engine;
@@ -51,6 +67,28 @@ int main(int argc, char *argv[]) {
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
         engine.rootContext()->setContextProperty("mainWindow", window);
         engine.load(QUrl("qrc:/Tray.qml"));
+    }
+
+    // Tray.qml's root is SystemTrayIcon, which has no child slot for a
+    // Connections, so Backend::alertTriggered is wired to its showMessage
+    // here. engine.rootObjects()[1] is the tray, when Tray.qml loaded.
+    if (engine.rootObjects().size() > 1) {
+        QObject *tray = engine.rootObjects().at(1);
+        QObject::connect(&backend, &Backend::alertTriggered, tray,
+            [tray](const QString &, const QString &name, double celsius, double threshold) {
+                QMetaObject::invokeMethod(tray, "showMessage",
+                    Q_ARG(QString, QObject::tr("GPU over temperature")),
+                    Q_ARG(QString, QObject::tr("%1 is at %2°C (threshold %3°C)")
+                        .arg(name).arg(qRound(celsius)).arg(qRound(threshold))),
+                    Q_ARG(int, 2 /* Critical */), Q_ARG(int, 6000));
+            });
+        QObject::connect(&backend, &Backend::alertCleared, tray,
+            [tray](const QString &, const QString &name) {
+                QMetaObject::invokeMethod(tray, "showMessage",
+                    Q_ARG(QString, QObject::tr("GPU back under temperature")),
+                    Q_ARG(QString, QObject::tr("%1 is back below its threshold.").arg(name)),
+                    Q_ARG(int, 1 /* Information */), Q_ARG(int, 3000));
+            });
     }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see

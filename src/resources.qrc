@@ -4,6 +4,7 @@
         <file alias="CardIcon.qml">CardIcon.qml</file>
         <file alias="Tray.qml">Tray.qml</file>
         <file alias="gpuwatch.svg">../share/gpuwatch.svg</file>
+        <file alias="gpuwatch-alert.svg">../share/gpuwatch-alert.svg</file>
         <file alias="fan.svg">../share/fan.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

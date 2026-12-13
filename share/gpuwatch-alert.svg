@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Alert variant of the main icon: a GPU card with a red warning badge
+       overlaid on the top-right, used when any GPU is over its threshold. -->
+  <rect width="64" height="64" rx="14" fill="#0E1116"/>
+
+  <g transform="translate(4 20)">
+    <rect x="0" y="-4" width="4" height="34" rx="1" fill="#C8CED6"/>
+    <rect x="1" y="2"  width="2" height="6" rx="0.5" fill="#0E1116"/>
+    <rect x="1" y="12" width="2" height="6" rx="0.5" fill="#0E1116"/>
+    <rect x="1" y="22" width="2" height="6" rx="0.5" fill="#0E1116"/>
+
+    <rect x="4" y="0" width="56" height="26" rx="2" fill="#3A1414"/>
+    <rect x="6" y="2" width="52" height="22" rx="3" fill="#1C2129"/>
+    <rect x="6" y="2" width="52" height="22" rx="3" fill="none" stroke="#5a1f1f" stroke-width="0.6"/>
+
+    <g transform="translate(19 13)">
+      <circle r="9" fill="#11151B"/>
+      <circle r="9" fill="none" stroke="#2A313B" stroke-width="0.6"/>
+      <g fill="#E54B4B" opacity="0.9">
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(72)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(144)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(216)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(288)"/>
+      </g>
+      <circle r="1.6" fill="#C8CED6"/>
+    </g>
+
+    <g transform="translate(45 13)">
+      <circle r="9" fill="#11151B"/>
+      <circle r="9" fill="none" stroke="#2A313B" stroke-width="0.6"/>
+      <g fill="#E54B4B" opacity="0.9">
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(72)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(144)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(216)"/>
+        <path d="M0 -7 C 3 -5 3 -2 0 0 Z" transform="rotate(288)"/>
+      </g>
+      <circle r="1.6" fill="#C8CED6"/>
+    </g>
+
+    <rect x="48" y="-2" width="8" height="3" rx="0.6" fill="#1C2129" stroke="#2A313B" stroke-width="0.4"/>
+  </g>
+
+  <polyline points="8,52 16,52 20,46 26,56 32,49 40,53 46,45 52,50 56,50"
+            fill="none" stroke="#E54B4B" stroke-width="1.6"
+            stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Warning badge on the top-right corner. -->
+  <g transform="translate(46 8)">
+    <circle r="10" fill="#0E1116"/>
+    <path d="M0 -8 L7 6 L-7 6 Z" fill="#E54B4B" stroke="#0E1116" stroke-width="0.8" stroke-linejoin="round"/>
+    <rect x="-0.9" y="-4" width="1.8" height="6" rx="0.6" fill="#0E1116"/>
+    <circle cx="0" cy="4" r="0.9" fill="#0E1116"/>
+  </g>
+</svg>

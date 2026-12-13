@@ -18,6 +18,31 @@ sprints. gpuwatch also installs a tray indicator: hover for a per-GPU
 tooltip, click to toggle the window, right-click for a menu to show,
 pause, or quit.
 
+## Temperature alerts
+
+Each GPU has its own temperature threshold (default **80°C**, editable
+30–110°C). When a card crosses its threshold gpuwatch:
+
+- paints the card's border and temperature red
+- shows **⚠ N GPUs over temp** in the status bar
+- swaps the tray icon to the alert variant, prefixes `⚠` on each
+  alerting GPU in the tooltip, and fires a desktop notification
+- plays a short warning sound through `canberra-gtk-play` (falls back
+  to `paplay` on the freedesktop `bell.oga`; silent if neither is
+  installed)
+
+To keep sensors bouncing on the line from spamming notifications, the
+alert only clears once a card drops **3°C** below its threshold.
+
+Press **`T`** to open the thresholds dialog — one spinbox per GPU, a
+per-row **Reset**, and a **Reset all**. Values are keyed by UUID (not
+slot or index), so they follow a card across reboots and reshuffles.
+Settings live in `~/.config/gpuwatch/config.json`.
+
+![Thresholds dialog with a spinbox per card and a Reset button each](docs/thresholds.png)
+
+![Alert state — card border and temperature in red, status bar flagged](docs/alert.png)
+
 ## Install
 
 `gpuwatch` ships in `omarchy-pkgs` once released; until then, build and
@@ -38,12 +63,13 @@ the NVIDIA driver.
 
 ## Keyboard
 
-| Key     | Action                       |
-|---------|------------------------------|
-| `Space` | Pause or resume polling      |
-| `R`     | Refresh now                  |
-| `?`     | Show or hide the shortcuts   |
-| `Q`     | Quit                         |
+| Key     | Action                                  |
+|---------|-----------------------------------------|
+| `Space` | Pause or resume polling                 |
+| `R`     | Refresh now                             |
+| `T`     | Open the temperature thresholds dialog  |
+| `?`     | Show or hide the shortcuts              |
+| `Q`     | Quit                                    |
 
 ![Keyboard shortcuts overlay](docs/help.png)
 

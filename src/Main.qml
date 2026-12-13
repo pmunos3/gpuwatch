@@ -20,6 +20,7 @@ ApplicationWindow {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color subtleFg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.70)
+    readonly property color alertColor: theme.colors.red !== undefined ? theme.colors.red : "#E54B4B"
 
     // nvidia-smi returns [N/A] for fields a card doesn't expose (power on
     // the T400, serial on consumer cards). Render those as a translated
@@ -41,6 +42,7 @@ ApplicationWindow {
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
     Shortcut { sequence: "Space"; onActivated: backend.primaryAction() }
     Shortcut { sequence: "R"; onActivated: backend.refreshNow() }
+    Shortcut { sequence: "T"; onActivated: thresholds.opened ? thresholds.close() : thresholds.open() }
 
     Item {
         anchors.fill: parent
@@ -66,6 +68,17 @@ ApplicationWindow {
                             : qsTr("Reading…"))
                     color: backend.paused ? theme.accent : win.subtleFg
                     font.pixelSize: 14
+                }
+
+                Label {
+                    objectName: "alertSummary"
+                    visible: backend.anyAlerting
+                    text: "⚠ " + qsTr("%n GPUs over temp", "", Object.keys(backend.gpus).reduce(function (n, k) {
+                        return n + (backend.gpus[k].tempAlert ? 1 : 0)
+                    }, 0))
+                    color: win.alertColor
+                    font.pixelSize: 14
+                    font.bold: true
                 }
 
                 Item { Layout.fillWidth: true }
@@ -99,10 +112,18 @@ ApplicationWindow {
                     Rectangle {
                         id: card
                         anchors.fill: parent
-                        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06)
-                        border.color: theme.colors.selection !== undefined ? theme.colors.selection : theme.accent
+                        color: modelData.tempAlert
+                            ? Qt.rgba(win.alertColor.r, win.alertColor.g, win.alertColor.b, 0.08)
+                            : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06)
+                        border.color: modelData.tempAlert
+                            ? win.alertColor
+                            : (theme.colors.selection !== undefined ? theme.colors.selection : theme.accent)
+                        border.width: modelData.tempAlert ? 2 : 1
                         radius: theme.radius
                         implicitHeight: content.implicitHeight + 24
+
+                        Behavior on border.color { ColorAnimation { duration: 180 } }
+                        Behavior on color { ColorAnimation { duration: 180 } }
 
                         ColumnLayout {
                             id: content
@@ -146,9 +167,11 @@ ApplicationWindow {
                                 Label {
                                     readonly property string fanPart: modelData.fan && modelData.fan.length > 0
                                         ? "  ·  " + qsTr("Fan %1").arg(win.fmt(modelData.fan)) : ""
-                                    text: win.fmt(modelData.temperature) + "°C  ·  "
+                                    readonly property string alertPart: modelData.tempAlert
+                                        ? "  ⚠ " + qsTr("> %1°C").arg(Math.round(modelData.threshold)) : ""
+                                    text: win.fmt(modelData.temperature) + "°C" + alertPart + "  ·  "
                                           + win.fmt(modelData.power) + fanPart
-                                    color: theme.accent
+                                    color: modelData.tempAlert ? win.alertColor : theme.accent
                                     font.pixelSize: 15
                                     font.bold: true
                                     // Sits on the name line so the subtitle below has clear room.
@@ -240,6 +263,95 @@ ApplicationWindow {
         }
     }
 
+    // Per-GPU temperature thresholds, keyed by UUID and persisted by the backend.
+    // Each spinbox shows the card's current override (or the default if none),
+    // and changes take effect at once.
+    Popup {
+        id: thresholds
+        objectName: "thresholds"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 20
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection !== undefined ? theme.colors.selection : theme.accent
+            radius: theme.radius
+        }
+
+        ColumnLayout {
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                text: qsTr("Temperature alert thresholds")
+                font.pixelSize: 16
+                font.bold: true
+            }
+            Label {
+                text: qsTr("Default is %1°C. Each card alerts when it crosses its own value.")
+                      .arg(backend.defaultThreshold)
+                color: win.subtleFg
+                font.pixelSize: 12
+            }
+
+            Repeater {
+                model: backend.gpus
+                delegate: RowLayout {
+                    required property var modelData
+                    spacing: 16
+                    Layout.fillWidth: true
+
+                    Label {
+                        text: "#" + modelData.index + "  " + modelData.name
+                        Layout.preferredWidth: 280
+                        elide: Text.ElideRight
+                    }
+                    SpinBox {
+                        objectName: "threshold_" + modelData.index
+                        from: 30
+                        to: 110
+                        editable: true
+                        value: Math.round(modelData.threshold || backend.defaultThreshold)
+                        onValueModified: backend.setThreshold(modelData.uuid, value)
+                        Layout.preferredWidth: 140
+                    }
+                    Label {
+                        text: "°C"
+                        color: win.subtleFg
+                    }
+                    Button {
+                        text: qsTr("Reset")
+                        objectName: "reset_" + modelData.index
+                        flat: true
+                        onClicked: backend.setThreshold(modelData.uuid, backend.defaultThreshold)
+                        Material.roundedScale: theme.radius
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    text: qsTr("Reset all")
+                    flat: true
+                    onClicked: {
+                        for (let i = 0; i < backend.gpus.length; ++i)
+                            backend.setThreshold(backend.gpus[i].uuid, backend.defaultThreshold)
+                    }
+                    Material.roundedScale: theme.radius
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Close")
+                    onClicked: thresholds.close()
+                    Material.roundedScale: theme.radius
+                }
+            }
+        }
+    }
+
     Popup {
         id: help
         objectName: "help"
@@ -262,6 +374,7 @@ ApplicationWindow {
                 model: [
                     { keys: "Space", action: qsTr("Pause or resume") },
                     { keys: "R", action: qsTr("Refresh now") },
+                    { keys: "T", action: qsTr("Temperature thresholds") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

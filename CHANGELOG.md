@@ -13,6 +13,21 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.9.0 — 2026-12-12
+
+- Per-GPU temperature alerts. Each card has its own threshold (default
+  80°C, editable 30–110°C), keyed by UUID so values survive reboots and
+  slot reshuffles. Config at `~/.config/gpuwatch/config.json`.
+- Four alert surfaces: red card border and red temperature in the
+  window, `⚠ N GPUs over temp` in the status bar, swap to an alert
+  icon + `⚠`-prefixed tray tooltip + desktop notification, and a short
+  warning sound through `canberra-gtk-play` (falls back to `paplay`
+  on the freedesktop `bell.oga`).
+- 3°C hysteresis so a sensor bouncing on the line doesn't retrigger.
+- `T` opens a thresholds dialog with a spinbox per GPU, a per-row
+  **Reset**, and a footer **Reset all**.
+- Hand-edited config values outside 30–110°C now clamp on load.
+
 ## 0.8.4 — 2026-12-11
 
 - Backend terminates (then kills) any running nvidia-smi subprocess on

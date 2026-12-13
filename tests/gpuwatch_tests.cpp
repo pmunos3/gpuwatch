@@ -215,6 +215,148 @@ private slots:
         QVERIFY(!backend.paused());
     }
 
+    void thresholdAlertsCrossWithHysteresis() {
+        // A GPU over its threshold fires alertTriggered once; it only clears
+        // once the temperature drops past threshold - kHysteresis.
+        QTemporaryDir dir;
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+
+        // Script backing nvidia-smi: reads the temperature from a file so the
+        // test can walk the card up and down the threshold between polls.
+        const QString temp = dir.filePath("temp");
+        QVERIFY(write(temp, "70"));
+        const QString script = dir.filePath("fake-smi");
+        QVERIFY(write(script, QByteArray(
+            "#!/bin/bash\n"
+            "t=$(cat " + temp.toUtf8() + ")\n"
+            "cat <<CSV\n"
+            "index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB],"
+            " memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%],"
+            " uuid, serial, fan.speed [%], pci.bus_id\n"
+            "0, Test GPU, $t, 10 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 55 %,"
+            " GPU-TEST-0001, [N/A], 50 %, 00000000:01:00.0\n"
+            "CSV\n")));
+        QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        backend.setCommand(script, {});
+
+        // Pick a low threshold so a modest sensor reading crosses it.
+        backend.setThreshold("GPU-TEST-0001", 60.0);
+        QSignalSpy triggered(&backend, &Backend::alertTriggered);
+        QSignalSpy cleared(&backend, &Backend::alertCleared);
+
+        // 70°C > 60°C: one alertTriggered.
+        backend.refreshNow();
+        QTRY_COMPARE(triggered.count(), 1);
+        QCOMPARE(cleared.count(), 0);
+        QCOMPARE(backend.gpus().first().toMap().value("tempAlert").toBool(), true);
+        QVERIFY(backend.anyAlerting());
+
+        // Still hot: no new trigger.
+        backend.refreshNow();
+        QTest::qWait(50);
+        QCOMPARE(triggered.count(), 1);
+        QCOMPARE(cleared.count(), 0);
+
+        // Drop to 58°C — inside the hysteresis band (threshold 60, clears at
+        // 60 - kHysteresis = 57), so the alert stays active.
+        QVERIFY(write(temp, "58"));
+        backend.refreshNow();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.gpus().first().toMap().value("tempAlert").toBool(), true, 1000);
+        QCOMPARE(cleared.count(), 0);
+
+        // Drop to 55°C — below hysteresis, alert clears.
+        QVERIFY(write(temp, "55"));
+        backend.refreshNow();
+        QTRY_COMPARE(cleared.count(), 1);
+        QCOMPARE(backend.gpus().first().toMap().value("tempAlert").toBool(), false);
+        QVERIFY(!backend.anyAlerting());
+    }
+
+    void thresholdPersistsToConfig() {
+        // setThreshold writes the override to config.json; a new Backend
+        // reading the same file picks it up on construction.
+        QTemporaryDir dir;
+        const QString configPath = dir.filePath("config.json");
+        {
+            Backend backend;
+            backend.setConfigPath(configPath);
+            backend.setThreshold("GPU-TEST-A", 72.0);
+            backend.setThreshold("GPU-TEST-B", 95.0);
+        }
+        QVERIFY(QFile::exists(configPath));
+
+        Backend other;
+        other.setConfigPath(configPath);
+        QCOMPARE(other.thresholdFor("GPU-TEST-A"), 72.0);
+        QCOMPARE(other.thresholdFor("GPU-TEST-B"), 95.0);
+        // A UUID that was never set gets the default.
+        QCOMPARE(other.thresholdFor("GPU-UNKNOWN"), Backend::kDefaultThreshold);
+    }
+
+    void newCardDefaultsTo80() {
+        // A card nvidia-smi reports for the first time never appears in the
+        // config: its threshold is the default (80°C) until the user changes
+        // it, and applyAlerts tags the parsed row with that value.
+        QTemporaryDir dir;
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+
+        const QString script = dir.filePath("fake-smi");
+        QVERIFY(write(script, QByteArray(
+            "#!/bin/bash\n"
+            "cat <<'CSV'\n"
+            "index, name, temperature.gpu, power.draw [W], memory.total [MiB], memory.reserved [MiB], "
+            "memory.free [MiB], memory.used [MiB], utilization.memory [%], utilization.gpu [%],"
+            " uuid, serial, fan.speed [%], pci.bus_id\n"
+            "0, Brand New Card, 55, 50 W, 8192 MiB, 100 MiB, 7000 MiB, 1092 MiB, 10 %, 55 %,"
+            " GPU-FRESH-0001, [N/A], 50 %, 00000000:01:00.0\n"
+            "CSV\n")));
+        QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        backend.setCommand(script, {});
+        backend.refreshNow();
+        QTRY_COMPARE(backend.gpus().size(), 1);
+
+        const QVariantMap row = backend.gpus().first().toMap();
+        QCOMPARE(row.value("threshold").toDouble(), 80.0);
+        QCOMPARE(row.value("tempAlert").toBool(), false);
+        QCOMPARE(backend.thresholdFor("GPU-FRESH-0001"), 80.0);
+        QCOMPARE(Backend::kDefaultThreshold, 80.0);
+        // And nothing was written to config, since no override was set.
+        QVERIFY(backend.thresholdsMap().isEmpty());
+    }
+
+    void loadConfigClampsHandEditedValues() {
+        QTemporaryDir dir;
+        const QString configPath = dir.filePath("config.json");
+        QVERIFY(write(configPath, R"({"thresholds": {"GPU-X": 999, "GPU-Y": -5, "GPU-Z": 75}})"));
+        Backend backend;
+        backend.setConfigPath(configPath);
+        QCOMPARE(backend.thresholdFor("GPU-X"), 110.0);
+        QCOMPARE(backend.thresholdFor("GPU-Y"), 30.0);
+        QCOMPARE(backend.thresholdFor("GPU-Z"), 75.0);
+    }
+
+    void setThresholdClampsAndIgnoresDefault() {
+        // Out-of-range values clamp; setting a UUID that currently has no
+        // override to exactly the default doesn't bloat config with no-ops.
+        QTemporaryDir dir;
+        Backend backend;
+        backend.setConfigPath(dir.filePath("config.json"));
+
+        backend.setThreshold("GPU-A", 9999);
+        QCOMPARE(backend.thresholdFor("GPU-A"), 110.0);
+        backend.setThreshold("GPU-B", -5);
+        QCOMPARE(backend.thresholdFor("GPU-B"), 30.0);
+
+        // No prior override: setting the default is a no-op (empty thresholds).
+        backend.setThreshold("GPU-C", Backend::kDefaultThreshold);
+        QVERIFY(!backend.thresholdsMap().contains("GPU-C"));
+        // A prior override can still be reset back to the default by passing it.
+        backend.setThreshold("GPU-A", Backend::kDefaultThreshold);
+        QCOMPARE(backend.thresholdFor("GPU-A"), Backend::kDefaultThreshold);
+    }
+
     void pollsAFakeNvidiaSmi() {
         QTemporaryDir dir;
         const QString script = dir.filePath("fake-smi");
