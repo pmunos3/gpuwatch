@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QHash>
 #include <QObject>
 #include <QProcess>
 #include <QStringList>
@@ -76,6 +77,11 @@ private:
     // the rocm-smi -j shell loop (one complete JSON object per sample),
     // dispatching to the right parser based on m_vendor.
     void processJsonFrames(const QByteArray &chunk);
+
+    // AMD-only: maps card index to the UUID stamped on that card by the
+    // most recent metrics frame, so a later process-list frame knows which
+    // UUID to tag each proc with.
+    QHash<int, QString> m_amdIndexToUuid;
     void processBatch(const QString &gpuPart, const QString &procPart);  // one-shot fallback
     void emitWithProcs(QVariantList rows);
     void onFinished(int code, QProcess::ExitStatus status);

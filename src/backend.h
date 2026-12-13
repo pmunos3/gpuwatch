@@ -42,8 +42,23 @@ public:
     bool paused() const { return m_paused; }
     void setPaused(bool paused);
 
-    bool audibleAlertsMuted() const { return m_audibleAlertsMuted; }
+    bool audibleAlertsMuted() const;
     void setAudibleAlertsMuted(bool muted);
+
+    // Mute the beep for `seconds` from now. Useful for the "I'm working on
+    // the cooling right now, stop screaming at me" case. Expires back to
+    // the permanent-mute state when the deadline passes.
+    Q_INVOKABLE void muteFor(int seconds);
+    // Mute the beep until every monitored card drops back below its
+    // threshold. The red border and desktop notification still fire, so
+    // the user doesn't lose track — this just stops the audio while the
+    // event works itself out.
+    Q_INVOKABLE void muteUntilCleared();
+    // Clear every form of mute — permanent, timed, and until-cleared.
+    Q_INVOKABLE void clearMute();
+    // Seconds remaining on a timed mute, or 0 if none / already expired.
+    // Lets QML render "Muted (14:32 left)" without a second QTimer.
+    Q_INVOKABLE int muteSecondsRemaining() const;
 
     bool anyAlerting() const { return !m_alertingUuids.isEmpty(); }
     QVariantMap thresholdsMap() const;
@@ -82,6 +97,13 @@ public:
     // rocm-smi prints a single JSON object keyed by "card0", "card1", ...;
     // each card becomes one row. Empty list on malformed input.
     static QVariantList parseRocmSmi(const QByteArray &frameJson);
+
+    // Parse one `rocm-smi --showpids -j` dump into the compute-apps row
+    // schema. Each PID-keyed entry becomes a row with pid, name and
+    // memoryUsed ("N MiB"). uuid is left empty — the caller stamps it
+    // from the matching metrics row (by card index when the dump carries
+    // one, otherwise the first local card).
+    static QVariantList parseRocmPids(const QByteArray &frameJson);
 
     // Default args used for every source. The caller (tests) can override via
     // setCommand; sources built from config use these.
@@ -136,6 +158,9 @@ private:
     QString m_lastUpdated;
     bool m_paused = false;
     bool m_audibleAlertsMuted = false;
+    qint64 m_audibleMuteUntilMs = 0;   // 0 = no timed mute
+    bool m_audibleMuteUntilCleared = false;
+    QTimer m_muteExpiryTimer;
     bool m_started = false;
 
     QString m_configPath;

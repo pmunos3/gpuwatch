@@ -578,6 +578,81 @@ private slots:
         QVERIFY(resp.contains("uuid=\"GPU-HTTP-1\""));
     }
 
+    void parsesRocmPidsNewRocm() {
+        // Shape used by modern ROCm (6.x): bare-PID keys, "Process Name"
+        // in title case, VRAM usage in bytes, card index as a string.
+        const QByteArray dump = R"JSON({
+            "13279": {
+                "Process Name": "python",
+                "GPU ID": "0x744c",
+                "VRAM Memory Used (B)": "1073741824",
+                "Card": "0"
+            },
+            "20001": {
+                "Process Name": "blender",
+                "GPU ID": "0x744c",
+                "VRAM Memory Used (B)": "536870912",
+                "Card": "1"
+            },
+            "system": {
+                "Driver version": "6.7.0"
+            }
+        })JSON";
+        const QVariantList rows = Backend::parseRocmPids(dump);
+        QCOMPARE(rows.size(), 2);
+        const QVariantMap r0 = rows[0].toMap();
+        QCOMPARE(r0.value("pid").toString(), QString("13279"));
+        QCOMPARE(r0.value("name").toString(), QString("python"));
+        QCOMPARE(r0.value("memoryUsed").toString(), QString("1024 MiB"));
+        QCOMPARE(r0.value("cardIndex").toInt(), 0);
+        QCOMPARE(r0.value("uuid").toString(), QString());  // stamped by GpuSource
+
+        const QVariantMap r1 = rows[1].toMap();
+        QCOMPARE(r1.value("cardIndex").toInt(), 1);
+    }
+
+    void timedMuteExpiresAndClears() {
+        Backend b;
+        QVERIFY(!b.audibleAlertsMuted());
+
+        // Timed mute: short deadline, assert it's active then expires.
+        b.muteFor(1);
+        QVERIFY(b.audibleAlertsMuted());
+        QCOMPARE_GE(b.muteSecondsRemaining(), 0);
+        QCOMPARE_LE(b.muteSecondsRemaining(), 1);
+
+        // Spin the event loop until past the deadline. Give ourselves
+        // 2.5s of slack so a slow runner doesn't flake.
+        QDeadlineTimer wait(2500);
+        while (!wait.hasExpired() && b.audibleAlertsMuted())
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QVERIFY(!b.audibleAlertsMuted());
+        QCOMPARE(b.muteSecondsRemaining(), 0);
+
+        // clearMute() wipes a permanent mute too.
+        b.setAudibleAlertsMuted(true);
+        QVERIFY(b.audibleAlertsMuted());
+        b.clearMute();
+        QVERIFY(!b.audibleAlertsMuted());
+    }
+
+    void parsesRocmPidsOldRocm() {
+        // Shape used by older ROCm (5.x): "PID 1234" keys, "Process name"
+        // lowercase, implicit card via sub-object.
+        const QByteArray dump = R"JSON({
+            "PID 42": {
+                "Process name": "ollama",
+                "card0": {"GPU memory used (B)": "268435456"}
+            }
+        })JSON";
+        const QVariantList rows = Backend::parseRocmPids(dump);
+        QCOMPARE(rows.size(), 1);
+        const QVariantMap r = rows[0].toMap();
+        QCOMPARE(r.value("pid").toString(), QString("42"));
+        QCOMPARE(r.value("name").toString(), QString("ollama"));
+        QCOMPARE(r.value("cardIndex").toInt(), 0);
+    }
+
     void rocmSmiRejectsGarbage() {
         QCOMPARE(Backend::parseRocmSmi(QByteArray("{not: json}")).size(), 0);
         QCOMPARE(Backend::parseRocmSmi(QByteArray()).size(), 0);

@@ -59,14 +59,37 @@ SystemTrayIcon {
             checked: backend.paused
             onTriggered: backend.primaryAction()
         }
-        MenuItem {
+        Menu {
             // Silences only the beep; the red card border and the desktop
-            // notification still fire on a threshold crossing, so a user
-            // who muted won't miss the alert, just the ping.
-            text: qsTr("Mute alert sound")
-            checkable: true
-            checked: backend.audibleAlertsMuted
-            onTriggered: backend.audibleAlertsMuted = !backend.audibleAlertsMuted
+            // notification still fire on a threshold crossing, so a muted
+            // user won't miss the alert, just the ping. The temporary
+            // options exist for the "I'm fixing the cooler right now"
+            // case so you don't have to remember to un-mute later.
+            title: qsTr("Mute alert sound")
+            MenuItem {
+                text: qsTr("Mute permanently")
+                checkable: true
+                checked: backend.audibleAlertsMuted
+                onTriggered: backend.audibleAlertsMuted = !backend.audibleAlertsMuted
+            }
+            MenuItem {
+                text: qsTr("Mute for 10 minutes")
+                onTriggered: backend.muteFor(600)
+            }
+            MenuItem {
+                text: qsTr("Mute for 1 hour")
+                onTriggered: backend.muteFor(3600)
+            }
+            MenuItem {
+                text: qsTr("Mute until temperature clears")
+                onTriggered: backend.muteUntilCleared()
+            }
+            MenuSeparator {}
+            MenuItem {
+                text: qsTr("Unmute")
+                enabled: backend.audibleAlertsMuted
+                onTriggered: backend.clearMute()
+            }
         }
         MenuSeparator {}
         MenuItem {

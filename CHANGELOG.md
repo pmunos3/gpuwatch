@@ -13,6 +13,31 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.16.0 — 2026-12-13
+
+- **AMD compute-process list.** The AMD streaming command now also
+  runs `rocm-smi --showpids -j`, so a card's expand arrow shows
+  the PIDs holding VRAM, their names, and how much each is using —
+  the same information gpuwatch already shows for NVIDIA. Shapes
+  from both newer (bare-PID keys, "Process Name", explicit "Card"
+  index) and older ROCm releases ("PID 1234" keys, "Process name",
+  implicit `cardN` sub-object) are recognised. Procs attach by
+  card index; a missing index falls back to the first card, so
+  single-card hosts always show their processes.
+- **Enhanced mute.** The permanent mute from 0.15.1 is still there,
+  and three timed options now sit beside it:
+  - *Mute for 10 minutes* and *Mute for 1 hour* — cover the "I'm
+    fixing the cooler right now" case without needing to remember
+    to un-mute later.
+  - *Mute until temperature clears* — silences the beep for the
+    current alert only; the moment every card drops back below
+    its threshold the beep is armed again.
+  - *Unmute* — immediately clears every form of mute.
+- QML API: new `backend.muteFor(seconds)`, `backend.muteUntilCleared()`,
+  `backend.clearMute()`, `backend.muteSecondsRemaining()`. The
+  `audibleAlertsMuted` property is now a computed OR across all
+  three mute sources.
+
 ## 0.15.1 — 2026-12-13
 
 - Mute toggle for the audible temperature alert. The red card

@@ -57,6 +57,13 @@ QString buildIntelCmd() {
 // here so hosts that put the sensors behind root (older kernel configs,
 // container contexts) keep working.
 QString buildAmdCmd() {
+    // Two rocm-smi dumps per cycle: metrics first, then the per-PID
+    // process list. They're independent JSON objects, so the brace-depth
+    // framer in GpuSource picks them off one by one; the parser side
+    // tells them apart by their root keys (`card0`/`card1` vs numeric
+    // PIDs). `--showpids` is not always compiled in on older ROCm
+    // builds, so we silence stderr on it — a missing option means no
+    // process list that cycle, not a crash.
     return
         "trap 'kill 0' EXIT INT TERM; "
         "RSMI=$(command -v rocm-smi) || { echo 'rocm-smi not found' >&2; exit 127; }; "
@@ -64,6 +71,7 @@ QString buildAmdCmd() {
         "while :; do "
         "  $RSMI --showid --showproductname --showtemp --showuse --showmemuse "
         "    --showmeminfo vram --showpower --showuniqueid -j 2>/dev/null; "
+        "  $RSMI --showpids -j 2>/dev/null || true; "
         "  echo; "
         "  sleep 1; "
         "done";
@@ -231,26 +239,67 @@ void GpuSource::processJsonFrames(const QByteArray &chunk) {
             if (m_jsonDepth == 0) {
                 const QByteArray frame = m_jsonFrame;
                 m_jsonFrame.clear();
-                QVariantList rows = m_vendor == VendorIntel
-                    ? Backend::parseIntelGpuTop(frame)
-                    : Backend::parseRocmSmi(frame);
-                if (rows.isEmpty()) continue;
-                // Stamp a stable per-host UUID when the vendor's parser
-                // couldn't synthesize one (Intel never can; AMD can when
-                // rocm-smi reports a Unique ID). The source id is already
-                // unique across hosts (`local:amd`, `ssh:<alias>:amd`), so
-                // prefixing with vendor+card index keeps sparklines and
-                // thresholds steady across restarts.
-                for (int r = 0; r < rows.size(); ++r) {
-                    QVariantMap row = rows[r].toMap();
-                    if (row.value("uuid").toString().isEmpty()) {
-                        const QString tag = m_vendor == VendorIntel ? "intel-igpu" : "amd";
-                        row["uuid"] = QString("%1-%2-%3").arg(
-                            tag, m_id, row.value("index").toString());
+                if (m_vendor == VendorIntel) {
+                    QVariantList rows = Backend::parseIntelGpuTop(frame);
+                    if (rows.isEmpty()) continue;
+                    for (int r = 0; r < rows.size(); ++r) {
+                        QVariantMap row = rows[r].toMap();
+                        if (row.value("uuid").toString().isEmpty())
+                            row["uuid"] = QString("intel-igpu-%1-%2")
+                                             .arg(m_id, row.value("index").toString());
+                        rows[r] = row;
                     }
-                    rows[r] = row;
+                    emitWithProcs(std::move(rows));
+                } else {
+                    // AMD frames come in two kinds: metrics (keys start
+                    // with `card`) and process lists (keys are PIDs).
+                    // Try metrics first; if nothing came back, try procs.
+                    QVariantList metrics = Backend::parseRocmSmi(frame);
+                    if (!metrics.isEmpty()) {
+                        for (int r = 0; r < metrics.size(); ++r) {
+                            QVariantMap row = metrics[r].toMap();
+                            if (row.value("uuid").toString().isEmpty())
+                                row["uuid"] = QString("amd-%1-%2")
+                                                 .arg(m_id, row.value("index").toString());
+                            metrics[r] = row;
+                        }
+                        // Cache the index→uuid map so the next process
+                        // frame can stamp uuids, and emit immediately.
+                        m_amdIndexToUuid.clear();
+                        for (const QVariant &v : std::as_const(metrics)) {
+                            const QVariantMap r = v.toMap();
+                            m_amdIndexToUuid.insert(r.value("index").toInt(),
+                                                     r.value("uuid").toString());
+                        }
+                        emitWithProcs(std::move(metrics));
+                        continue;
+                    }
+                    QVariantList procs = Backend::parseRocmPids(frame);
+                    if (procs.isEmpty()) continue;
+                    // Stamp each proc's uuid from the card index. Falls
+                    // back to the first known UUID when the dump didn't
+                    // name a card (single-card hosts).
+                    QString firstUuid;
+                    for (auto it = m_amdIndexToUuid.constBegin();
+                         it != m_amdIndexToUuid.constEnd(); ++it) {
+                        if (firstUuid.isEmpty() || it.key() < 0) firstUuid = it.value();
+                    }
+                    for (int r = 0; r < procs.size(); ++r) {
+                        QVariantMap p = procs[r].toMap();
+                        const int idx = p.value("cardIndex").toInt();
+                        p["uuid"] = m_amdIndexToUuid.value(idx, firstUuid);
+                        procs[r] = p;
+                    }
+                    m_lastProcs = procs;
+                    // Re-emit the current metrics rows with the fresh
+                    // process list attached. No new metrics arrived this
+                    // frame, so we reuse m_rows and refresh.
+                    QVariantList refreshed;
+                    for (const QVariant &v : std::as_const(m_rows))
+                        refreshed.append(v);
+                    if (!refreshed.isEmpty())
+                        emitWithProcs(std::move(refreshed));
                 }
-                emitWithProcs(std::move(rows));
             }
         }
     }

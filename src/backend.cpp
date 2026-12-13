@@ -167,6 +167,74 @@ QVariantList Backend::parseRocmSmi(const QByteArray &frameJson) {
     return rows;
 }
 
+QVariantList Backend::parseRocmPids(const QByteArray &frameJson) {
+    // rocm-smi --showpids -j emits one object whose top-level keys are
+    // the running PIDs (either as bare strings "1234" on newer ROCm, or
+    // "PID 1234" on older variants). Each value has a process name and
+    // a per-card memory figure. rocm-smi's field names differ across
+    // releases; we probe for the most common variants and bail quietly
+    // on anything we don't recognize — missing procs beat fabricated
+    // ones.
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(frameJson, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return {};
+    const QJsonObject root = doc.object();
+
+    QVariantList rows;
+    for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+        if (!it.value().isObject())
+            continue;
+        const QJsonObject entry = it.value().toObject();
+
+        // PID: strip an optional "PID " prefix and keep only digits.
+        QString pid = it.key();
+        if (pid.startsWith("PID ", Qt::CaseInsensitive))
+            pid = pid.mid(4);
+        bool pidOk = false;
+        pid.toInt(&pidOk);
+        if (!pidOk)
+            continue;  // the "system" / "driver version" siblings fall out here
+
+        QString name = entry.value("Process Name").toString();
+        if (name.isEmpty()) name = entry.value("Process name").toString();
+        if (name.isEmpty()) name = QStringLiteral("(unknown)");
+
+        // VRAM-used variant names across rocm-smi releases.
+        double usedB = rocmNum(entry.value("VRAM Memory Used (B)"));
+        if (!std::isfinite(usedB))
+            usedB = rocmNum(entry.value("GPU memory used (B)"));
+        if (!std::isfinite(usedB))
+            usedB = rocmNum(entry.value("vram_used"));
+
+        // Card index: "Card" (string) on some versions, or implicit from
+        // a "card0" sub-object key. Default to 0 for single-card hosts.
+        int cardIndex = 0;
+        if (entry.contains("Card"))
+            cardIndex = entry.value("Card").toString().toInt();
+        else {
+            for (auto sub = entry.constBegin(); sub != entry.constEnd(); ++sub) {
+                const QString &k = sub.key();
+                if (k.startsWith("card", Qt::CaseInsensitive)) {
+                    cardIndex = QStringView{k}.mid(4).toInt();
+                    break;
+                }
+            }
+        }
+
+        QVariantMap row;
+        row["pid"] = pid;
+        row["name"] = name;
+        row["memoryUsed"] = std::isfinite(usedB)
+            ? QString("%1 MiB").arg(qint64(usedB / (1024.0 * 1024.0)))
+            : QStringLiteral("[N/A]");
+        row["cardIndex"] = cardIndex;
+        row["uuid"] = QString();  // caller stamps once it knows the metrics UUIDs
+        rows.append(row);
+    }
+    return rows;
+}
+
 QVariantList Backend::parseIntelGpuTop(const QByteArray &frameJson) {
     // Parses one `intel_gpu_top -J` frame into a single normalized row.
     // The frame is a JSON object with nested `period`, `frequency`, `power`,
@@ -335,6 +403,17 @@ QList<GpuSource::Vendor> Backend::detectLocalVendors() {
 }
 
 Backend::Backend(QObject *parent) : QObject(parent) {
+    // Timed-mute expiry: single-shot timer re-emits the property change
+    // when a muteFor(seconds) deadline passes, so QML and the tray
+    // checkbox update without polling.
+    m_muteExpiryTimer.setSingleShot(true);
+    connect(&m_muteExpiryTimer, &QTimer::timeout, this, [this]() {
+        if (m_audibleMuteUntilMs > 0 &&
+            QDateTime::currentMSecsSinceEpoch() >= m_audibleMuteUntilMs) {
+            m_audibleMuteUntilMs = 0;
+            emit audibleAlertsMutedChanged();
+        }
+    });
     // One local source per vendor the box actually has. If none are
     // detected we still add a NVIDIA source — the user may be on a box
     // where nvidia-smi arrives through a PATH update after launch, and
@@ -414,12 +493,66 @@ void Backend::setPaused(bool paused) {
     emit pausedChanged();
 }
 
+bool Backend::audibleAlertsMuted() const {
+    if (m_audibleAlertsMuted)
+        return true;
+    if (m_audibleMuteUntilCleared)
+        return true;
+    if (m_audibleMuteUntilMs > 0 &&
+        QDateTime::currentMSecsSinceEpoch() < m_audibleMuteUntilMs)
+        return true;
+    return false;
+}
+
 void Backend::setAudibleAlertsMuted(bool muted) {
     if (muted == m_audibleAlertsMuted)
         return;
     m_audibleAlertsMuted = muted;
     emit audibleAlertsMutedChanged();
     saveConfig();
+}
+
+void Backend::muteFor(int seconds) {
+    if (seconds <= 0) {
+        clearMute();
+        return;
+    }
+    m_audibleMuteUntilMs = QDateTime::currentMSecsSinceEpoch()
+                           + qint64(seconds) * 1000;
+    // Fire a one-shot timer so audibleAlertsMutedChanged() re-emits the
+    // instant the timed mute expires; the UI's checked state and the
+    // "N min left" label flip without the user having to click anything.
+    m_muteExpiryTimer.start(seconds * 1000);
+    emit audibleAlertsMutedChanged();
+}
+
+void Backend::muteUntilCleared() {
+    // No-op if nothing is actually alerting — otherwise we'd silently
+    // mute the next unrelated alert too.
+    if (!anyAlerting())
+        return;
+    m_audibleMuteUntilCleared = true;
+    emit audibleAlertsMutedChanged();
+}
+
+void Backend::clearMute() {
+    const bool wasMuted = audibleAlertsMuted();
+    const bool permPrev = m_audibleAlertsMuted;
+    m_audibleAlertsMuted = false;
+    m_audibleMuteUntilMs = 0;
+    m_audibleMuteUntilCleared = false;
+    m_muteExpiryTimer.stop();
+    if (wasMuted)
+        emit audibleAlertsMutedChanged();
+    if (permPrev)
+        saveConfig();  // permanent toggle flipped — persist it
+}
+
+int Backend::muteSecondsRemaining() const {
+    if (m_audibleMuteUntilMs <= 0) return 0;
+    const qint64 remain = m_audibleMuteUntilMs
+                          - QDateTime::currentMSecsSinceEpoch();
+    return remain > 0 ? int(remain / 1000) : 0;
 }
 
 void Backend::start() {
@@ -575,6 +708,14 @@ void Backend::applyAlerts() {
     m_alertingUuids = nowAlerting;
     if (wasAny != !nowAlerting.isEmpty())
         emit alertStateChanged();
+
+    // "Mute until next clear" releases the moment the cards all drop
+    // back below their thresholds. The permanent and timed mutes are
+    // independent and stay in effect.
+    if (m_audibleMuteUntilCleared && nowAlerting.isEmpty()) {
+        m_audibleMuteUntilCleared = false;
+        emit audibleAlertsMutedChanged();
+    }
 }
 
 double Backend::thresholdFor(const QString &uuid) const {
