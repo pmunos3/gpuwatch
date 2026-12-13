@@ -1,9 +1,11 @@
 # gpuwatch
 
-![gpuwatch — two GPU cards, each with live GPU and memory bars, temperature, power, fan speed, UUID, S/N, and PCI slot](docs/window.png)
+![gpuwatch — three GPU cards, each with a live GPU bar, memory bar, temperature, power, fan speed, sparklines, UUID, S/N, and PCI slot](docs/window.png)
 
-A live per-GPU window for NVIDIA cards, built as an Omarchy app. Once a
-second it polls `nvidia-smi` and shows, for every card in the machine:
+A live per-GPU window for NVIDIA, Intel and AMD cards, built as an
+Omarchy app. Once a second it polls the vendor's own CLI
+(`nvidia-smi`, `intel_gpu_top -J`, or `rocm-smi -j`) and shows, for
+every card in the machine:
 
 - temperature, power draw, and fan speed on the header
 - GPU utilization and memory usage as progress bars
@@ -20,12 +22,14 @@ pause, or quit.
 
 ## Remote hosts
 
-gpuwatch can also show GPUs on other machines on your network, grouped
-under one host per section. It runs `ssh <target> nvidia-smi` on each
-configured host once a second and merges the rows with your local
-cards, so you see every card you own in one window.
+gpuwatch can also show GPUs on other machines on your network,
+grouped under one host per section. When you add a host, gpuwatch
+probes it over the same SSH channel for which GPU vendors it has
+usable tooling for, then polls each vendor's CLI once a second and
+merges the rows with your local cards, so you see every card you
+own in one window.
 
-![Local GPUs plus a remote host grouped under one window](docs/multihost.png)
+![Local GPUs plus two remote hosts, each grouped under its own section with live sparklines](docs/multihost.png)
 
 Press **`H`** to open the hosts dialog and add a host by SSH alias,
 hostname, or IP:
@@ -38,8 +42,12 @@ gpuwatch uses stock OpenSSH client with `BatchMode=yes` — no VPN,
 Tailscale, or homelab-specific setup is assumed. The usual
 prerequisites are:
 
-1. **`nvidia-smi` on the remote host**, reachable by the user you SSH
-   as. No `sudo` is needed — the query is unprivileged.
+1. **A vendor CLI on the remote host**, reachable by the user you SSH
+   as — `nvidia-smi` for NVIDIA, `intel_gpu_top` for Intel (needs
+   `CAP_PERFMON` — see the Supported vendors table below),
+   `rocm-smi` for AMD. gpuwatch autodetects which one(s) to run.
+   `nvidia-smi` and `rocm-smi` need no `sudo`; `intel_gpu_top` uses
+   `sudo -n` by default or runs capability-enabled if you set it.
 2. **SSH key auth to the target**, non-interactive. Either:
    - your key is loaded in `ssh-agent` on the machine running gpuwatch,
      or
@@ -57,24 +65,20 @@ prerequisites are:
 
 ### Behavior
 
-- Each host's section header shows a status dot: green for OK, red for
-  offline, gray for polling or pending. An offline host keeps its
-  last-known rows (if any) and freezes its alert state, so a lost
-  connection doesn't flap the notifications.
+- Each host's section header shows a status dot: green for OK, red
+  for offline, gray for polling or pending. The status is the
+  worst across every vendor stream running on that host — so if
+  NVIDIA is OK but Intel drops, the host turns red. An offline
+  host keeps its last-known rows (if any) and freezes its alert
+  state, so a lost connection doesn't flap the notifications.
 - First-contact host keys are accepted automatically
-  (`StrictHostKeyChecking=accept-new`) and pinned to your `known_hosts`,
-  so adding a new hostname or IP just works. A later host-key *change*
-  is still rejected, same as normal ssh.
-- Thresholds are keyed by NVIDIA UUID, which is globally unique, so a
-  card you move from one host to another keeps whatever threshold you
-  gave it.
-- Each host's section header shows a status dot: green for OK, red for
-  offline, gray for polling or pending. An offline host keeps its
-  last-known rows (if any) and freezes its alert state, so a lost
-  connection doesn't flap the notifications.
-- Thresholds are keyed by NVIDIA UUID, which is globally unique, so a
-  card you move from one host to another keeps whatever threshold you
-  gave it.
+  (`StrictHostKeyChecking=accept-new`) and pinned to your
+  `known_hosts`, so adding a new hostname or IP just works. A
+  later host-key *change* is still rejected, same as normal ssh.
+- Thresholds are keyed by the card's UUID (NVIDIA's globally-unique
+  one, AMD's `Unique ID`, or a synthesized per-host ID for Intel
+  iGPUs), so a card you move from one host to another keeps
+  whatever threshold you gave it.
 
 ## Temperature alerts
 
