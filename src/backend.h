@@ -6,6 +6,7 @@
 #include <QList>
 #include <QObject>
 #include <QSet>
+#include <QSqlDatabase>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
@@ -45,6 +46,11 @@ class Backend : public QObject {
     // UUID of the GPU recommended for a new workload (lowest current
     // load across temp/util/VRAM/fan). Empty when no GPUs are reporting.
     Q_PROPERTY(QString recommendedGpu READ recommendedGpu NOTIFY recommendedGpuChanged)
+    // #15 — User policy flag: force --quiet mode to hide the window
+    // at launch regardless of the persisted visibility state. Toggled
+    // from the threshold dialog's checkbox.
+    Q_PROPERTY(bool startMinimized READ startMinimized
+               WRITE setStartMinimized NOTIFY startMinimizedChanged)
     Q_PROPERTY(QVariantList hosts READ hosts NOTIFY hostsChanged)
 
 public:
@@ -153,6 +159,40 @@ public:
     // disabled. loadConfig/saveConfig round-trip these; the CLI flags in
     // main.cpp read them for their default and persist any override.
     quint16 prometheusPort() const { return m_prometheusPort; }
+    // Bearer token the Prometheus server (if any) demands on every
+    // request. Empty = open (localhost-safe default); set a token to
+    // gate cross-tailnet scrape. Persisted alongside port + listen.
+    QString prometheusToken() const { return m_prometheusToken; }
+    void setPrometheusToken(const QString &token);
+
+    // #11 — SQLite-backed long history. The in-memory ring buffer
+    // still runs (fast for the on-card sparkline), but every sample is
+    // now also appended to `$XDG_STATE_HOME/gpuwatch/history.db` so the
+    // History popup survives process restarts. history(uuid) reads from
+    // the DB first and falls back to the ring for the current session's
+    // tail. Retention defaults to 24 h; older rows are pruned on open
+    // and every ~1 min thereafter. `setHistoryDb(path)` overrides the
+    // location (CLI: --db). Empty path = disable persistence.
+    void setHistoryDb(const QString &path);
+    QString historyDbPath() const { return m_historyDbPath; }
+
+    // #15 — Start minimized to tray. When set, --quiet mode hides the
+    // window at startup regardless of the persisted visibility state.
+    // When clear, --quiet respects the persisted state (the v0.18.2
+    // behaviour). Persisted under "ui.startMinimized" in config.json.
+    bool startMinimized() const { return m_startMinimized; }
+    void setStartMinimized(bool v);
+
+    // #14 — Per-GPU display-name and color overrides, keyed by UUID.
+    // {displayName: "b550-left", color: "#4a90e2"} either/both set.
+    // Returns the row through Backend::gpus() with "displayName" and
+    // "displayColor" stamped when overrides exist; QML cards pick these
+    // up for the title + accent.
+    Q_INVOKABLE void setGpuDisplayName(const QString &uuid, const QString &name);
+    Q_INVOKABLE void setGpuColor(const QString &uuid, const QString &hex);
+    Q_INVOKABLE void resetGpuOverride(const QString &uuid);
+    Q_INVOKABLE QString gpuDisplayName(const QString &uuid) const;
+    Q_INVOKABLE QString gpuColor(const QString &uuid) const;
 
     // Open a per-poll log file. Written one row per gpusChanged tick,
     // one line per GPU, CSV or JSON Lines by extension (`.jsonl` → JSON,
@@ -188,6 +228,7 @@ signals:
     void alertClearedAxis(const QString &uuid, const QString &name, const QString &axis);
     void hostsChanged();
     void recommendedGpuChanged();
+    void startMinimizedChanged();
 
 private:
     void loadConfig();
@@ -235,6 +276,22 @@ private:
     // Prometheus settings. loadConfig overwrites these from disk; main.cpp
     // reads them to decide whether to spin up PrometheusServer.
     quint16 m_prometheusPort = 0;
+    QString m_prometheusToken;
+    // SQLite-backed history. m_historyDb may be closed (persistence
+    // disabled or open failed); appendLongHistory and history() both
+    // handle that silently. m_historyRetentionS = 86400 (24h) default.
+    QSqlDatabase m_historyDb;
+    QString m_historyDbPath;
+    qint64 m_historyLastPruneMs = 0;
+    static constexpr qint64 kHistoryRetentionS = 24 * 60 * 60;
+    static constexpr qint64 kHistoryPruneIntervalS = 60;
+    void openHistoryDb();
+    void closeHistoryDb();
+    void pruneHistoryDb();
+    // Per-UUID display-name and hex color overrides, loaded from
+    // config.json's "gpuOverrides" map.
+    QHash<QString, QVariantMap> m_gpuOverrides;
+    bool m_startMinimized = false;
     QFile m_logFile;
     bool m_logIsJson = false;
 

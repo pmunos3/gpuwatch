@@ -9,8 +9,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QStandardPaths>
 
 #include "gpusource.h"
@@ -564,27 +567,218 @@ void Backend::clearMute() {
 }
 
 QVariantList Backend::history(const QString &uuid) const {
+    // When SQLite history is open, serve from disk — survives
+    // process restarts. Fall back to the in-memory ring for the
+    // disabled-persistence case (or if the DB open failed).
+    if (m_historyDb.isOpen()) {
+        QVariantList out;
+        QSqlQuery q(m_historyDb);
+        q.prepare(QStringLiteral(
+            "SELECT ts, temp, util, power, mem_used FROM samples "
+            "WHERE uuid = :uuid ORDER BY ts ASC"));
+        q.bindValue(":uuid", uuid);
+        if (q.exec()) {
+            while (q.next()) {
+                QVariantMap s;
+                s["t"]       = q.value(0).toLongLong();
+                s["temp"]    = q.value(1).toDouble();
+                s["util"]    = q.value(2).toDouble();
+                s["power"]   = q.value(3).toDouble();
+                s["memUsed"] = q.value(4).toDouble();
+                out.append(s);
+            }
+        }
+        return out;
+    }
     return m_longHistory.value(uuid);
 }
 
 void Backend::appendLongHistory() {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool persist = m_historyDb.isOpen();
+    QSqlQuery insert(m_historyDb);
+    if (persist) {
+        insert.prepare(QStringLiteral(
+            "INSERT INTO samples(ts, host, uuid, temp, util, mem_used, mem_total, power, fan) "
+            "VALUES(:ts, :host, :uuid, :temp, :util, :memUsed, :memTotal, :power, :fan)"));
+    }
     for (const QVariant &v : std::as_const(m_gpus)) {
         const QVariantMap r = v.toMap();
         const QString uuid = r.value("uuid").toString();
         if (uuid.isEmpty()) continue;
+        const double temp    = r.value("tempCelsius").toDouble();
+        const double util    = r.value("utilGpuPct").toDouble();
+        // power.draw is stored as "123.45 W" — split off the number.
+        const double power   = r.value("power").toString().split(' ').value(0).toDouble();
+        const double memUsed = r.value("memoryUsedMiB").toDouble();
+        const double memTotal = r.value("memoryTotalMiB").toDouble();
+        const double fan     = r.value("fanPct").toDouble();
+
         QVariantList &ring = m_longHistory[uuid];
         QVariantMap s;
         s["t"]       = now;
-        s["temp"]    = r.value("tempCelsius").toDouble();
-        s["util"]    = r.value("utilGpuPct").toDouble();
-        // power.draw is stored as "123.45 W" — split off the number.
-        s["power"]   = r.value("power").toString().split(' ').value(0).toDouble();
-        s["memUsed"] = r.value("memoryUsedMiB").toDouble();
+        s["temp"]    = temp;
+        s["util"]    = util;
+        s["power"]   = power;
+        s["memUsed"] = memUsed;
         ring.append(s);
         while (ring.size() > kLongHistoryMax)
             ring.removeFirst();
+
+        if (persist) {
+            insert.bindValue(":ts",       now);
+            insert.bindValue(":host",     r.value("host").toString());
+            insert.bindValue(":uuid",     uuid);
+            insert.bindValue(":temp",     temp);
+            insert.bindValue(":util",     util);
+            insert.bindValue(":memUsed",  memUsed);
+            insert.bindValue(":memTotal", memTotal);
+            insert.bindValue(":power",    power);
+            insert.bindValue(":fan",      fan);
+            insert.exec();
+        }
     }
+
+    // Prune once a minute, not every tick — pruning holds a write
+    // lock long enough to be worth batching.
+    if (persist && now - m_historyLastPruneMs > kHistoryPruneIntervalS * 1000) {
+        pruneHistoryDb();
+        m_historyLastPruneMs = now;
+    }
+}
+
+void Backend::openHistoryDb() {
+    closeHistoryDb();
+    if (m_historyDbPath.isEmpty())
+        return;
+    // Named connection so a second Backend in the same process (tests
+    // open several in sequence) doesn't collide on the default one.
+    const QString conn = QStringLiteral("gpuwatch-history-%1")
+                             .arg(reinterpret_cast<quintptr>(this));
+    m_historyDb = QSqlDatabase::addDatabase("QSQLITE", conn);
+    QDir().mkpath(QFileInfo(m_historyDbPath).absolutePath());
+    m_historyDb.setDatabaseName(m_historyDbPath);
+    if (!m_historyDb.open()) {
+        m_historyDb = QSqlDatabase();
+        QSqlDatabase::removeDatabase(conn);
+        return;
+    }
+    QSqlQuery q(m_historyDb);
+    // WAL for concurrent readers (another process grafana-style
+    // scraping the file while we write).
+    q.exec("PRAGMA journal_mode=WAL");
+    q.exec("PRAGMA synchronous=NORMAL");
+    q.exec(
+        "CREATE TABLE IF NOT EXISTS samples("
+        "ts INTEGER NOT NULL, host TEXT NOT NULL, uuid TEXT NOT NULL, "
+        "temp REAL, util REAL, mem_used REAL, mem_total REAL, "
+        "power REAL, fan REAL)");
+    q.exec("CREATE INDEX IF NOT EXISTS samples_uuid_ts ON samples(uuid, ts)");
+    pruneHistoryDb();
+    m_historyLastPruneMs = QDateTime::currentMSecsSinceEpoch();
+}
+
+void Backend::closeHistoryDb() {
+    if (!m_historyDb.isValid())
+        return;
+    const QString conn = m_historyDb.connectionName();
+    m_historyDb.close();
+    m_historyDb = QSqlDatabase();
+    QSqlDatabase::removeDatabase(conn);
+}
+
+void Backend::pruneHistoryDb() {
+    if (!m_historyDb.isOpen()) return;
+    QSqlQuery q(m_historyDb);
+    const qint64 cutoff = QDateTime::currentMSecsSinceEpoch() - kHistoryRetentionS * 1000;
+    q.prepare(QStringLiteral("DELETE FROM samples WHERE ts < :cutoff"));
+    q.bindValue(":cutoff", cutoff);
+    q.exec();
+}
+
+void Backend::setHistoryDb(const QString &path) {
+    m_historyDbPath = path;
+    openHistoryDb();
+}
+
+void Backend::setPrometheusToken(const QString &token) {
+    if (m_prometheusToken == token) return;
+    m_prometheusToken = token;
+    saveConfig();
+}
+
+void Backend::setStartMinimized(bool v) {
+    if (m_startMinimized == v) return;
+    m_startMinimized = v;
+    saveConfig();
+    emit startMinimizedChanged();
+}
+
+// #14 — per-GPU display-name and color overrides. Values live in
+// config.json under "gpuOverrides": {uuid: {displayName, color}} and
+// are stamped onto each row in aggregate(). Either empty clears the
+// override; resetGpuOverride clears both.
+void Backend::setGpuDisplayName(const QString &uuid, const QString &name) {
+    if (uuid.isEmpty()) return;
+    QVariantMap entry = m_gpuOverrides.value(uuid);
+    if (name.trimmed().isEmpty())
+        entry.remove("displayName");
+    else
+        entry.insert("displayName", name.trimmed());
+    if (entry.isEmpty())
+        m_gpuOverrides.remove(uuid);
+    else
+        m_gpuOverrides.insert(uuid, entry);
+    saveConfig();
+    if (!m_gpus.isEmpty()) {
+        aggregate();
+        applyAlerts();
+        emit gpusChanged();
+    }
+}
+
+void Backend::setGpuColor(const QString &uuid, const QString &hex) {
+    if (uuid.isEmpty()) return;
+    QVariantMap entry = m_gpuOverrides.value(uuid);
+    const QString h = hex.trimmed();
+    // Accept "#rrggbb" or blank only; reject malformed strings so a
+    // stray edit doesn't poison the config.
+    static const QRegularExpression re(R"(^#[0-9a-fA-F]{6}$)");
+    if (h.isEmpty())
+        entry.remove("color");
+    else if (re.match(h).hasMatch())
+        entry.insert("color", h);
+    else
+        return;
+    if (entry.isEmpty())
+        m_gpuOverrides.remove(uuid);
+    else
+        m_gpuOverrides.insert(uuid, entry);
+    saveConfig();
+    if (!m_gpus.isEmpty()) {
+        aggregate();
+        applyAlerts();
+        emit gpusChanged();
+    }
+}
+
+void Backend::resetGpuOverride(const QString &uuid) {
+    if (!m_gpuOverrides.contains(uuid)) return;
+    m_gpuOverrides.remove(uuid);
+    saveConfig();
+    if (!m_gpus.isEmpty()) {
+        aggregate();
+        applyAlerts();
+        emit gpusChanged();
+    }
+}
+
+QString Backend::gpuDisplayName(const QString &uuid) const {
+    return m_gpuOverrides.value(uuid).value("displayName").toString();
+}
+
+QString Backend::gpuColor(const QString &uuid) const {
+    return m_gpuOverrides.value(uuid).value("color").toString();
 }
 
 QString Backend::openLog(const QString &path) {
@@ -719,6 +913,18 @@ void Backend::aggregate() {
             row["utilHistory"]  = utilHist;
             row["powerHistory"] = powerHist;
 
+            // #14 — stamp any per-UUID display-name / color overrides
+            // onto the row. Original vendor-reported name stays in
+            // "name" so the About dialog, log output, and the
+            // compute-apps list still read the hardware model.
+            const QString uuidKey = row.value("uuid").toString();
+            if (m_gpuOverrides.contains(uuidKey)) {
+                const QVariantMap ov = m_gpuOverrides.value(uuidKey);
+                const QString dn = ov.value("displayName").toString();
+                if (!dn.isEmpty()) row["displayName"] = dn;
+                const QString c = ov.value("color").toString();
+                if (!c.isEmpty())  row["displayColor"] = c;
+            }
             m_gpus.append(row);
         }
     }
@@ -1380,6 +1586,35 @@ void Backend::loadConfig() {
             std::clamp(prom.value("port").toInt(0), 0, 65535));
     if (prom.contains("listen"))
         m_prometheusListen = prom.value("listen").toString();
+    if (prom.contains("token"))
+        m_prometheusToken = prom.value("token").toString();
+
+    // #15 — start minimized to tray (overrides the persisted
+    // visibility state at --quiet startup).
+    const QJsonObject ui = root.value("ui").toObject();
+    if (ui.contains("startMinimized"))
+        m_startMinimized = ui.value("startMinimized").toBool();
+
+    // #14 — per-UUID display-name / color overrides.
+    const QJsonObject overrides = root.value("gpuOverrides").toObject();
+    m_gpuOverrides.clear();
+    for (auto it = overrides.begin(); it != overrides.end(); ++it) {
+        const QJsonObject o = it.value().toObject();
+        QVariantMap entry;
+        const QString dn = o.value("displayName").toString().trimmed();
+        if (!dn.isEmpty()) entry.insert("displayName", dn);
+        const QString c = o.value("color").toString().trimmed();
+        if (!c.isEmpty())  entry.insert("color", c);
+        if (!entry.isEmpty())
+            m_gpuOverrides.insert(it.key(), entry);
+    }
+
+    // #11 — SQLite history DB. If nothing was explicitly set via
+    // --db / setHistoryDb, pull the configured path (or the default)
+    // and open it now.
+    const QString cfgDb = root.value("historyDb").toString();
+    if (!cfgDb.isEmpty() && m_historyDbPath.isEmpty())
+        setHistoryDb(cfgDb);
 
     // Thresholds moved from flat {uuid: celsius} to nested
     // {uuid: {axis: value}} in v0.18. Load both: a bare number is
@@ -1466,6 +1701,22 @@ void Backend::saveConfig() {
     QJsonObject prom;
     prom.insert("port", int(m_prometheusPort));
     prom.insert("listen", m_prometheusListen);
+    if (!m_prometheusToken.isEmpty())
+        prom.insert("token", m_prometheusToken);
+
+    QJsonObject ui;
+    ui.insert("startMinimized", m_startMinimized);
+
+    QJsonObject overrides;
+    for (auto it = m_gpuOverrides.constBegin(); it != m_gpuOverrides.constEnd(); ++it) {
+        QJsonObject entry;
+        if (it->contains("displayName"))
+            entry.insert("displayName", it->value("displayName").toString());
+        if (it->contains("color"))
+            entry.insert("color", it->value("color").toString());
+        if (!entry.isEmpty())
+            overrides.insert(it.key(), entry);
+    }
 
     // Gather sources per alias: one host entry carries every vendor
     // detected for that alias, not one entry per source.
@@ -1497,6 +1748,11 @@ void Backend::saveConfig() {
     root.insert("hosts", hosts);
     root.insert("alerts", alerts);
     root.insert("prometheus", prom);
+    root.insert("ui", ui);
+    if (!overrides.isEmpty())
+        root.insert("gpuOverrides", overrides);
+    if (!m_historyDbPath.isEmpty())
+        root.insert("historyDb", m_historyDbPath);
     QFile f(m_configPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return;

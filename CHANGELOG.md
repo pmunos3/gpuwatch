@@ -13,6 +13,37 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.0 — unreleased
+
+- **SQLite history persistence (#11).** The 15-min in-memory
+  ring is still there (fast for the on-card sparkline), but every
+  sample is now also appended to
+  `$XDG_STATE_HOME/gpuwatch/history.db` so the History popup
+  survives restarts. WAL mode + 24 h retention + a 60 s prune
+  cadence. `--db <path>` flag plus `historyDb` in config.json;
+  pass an empty path to disable.
+- **Prometheus bearer-token auth (#13).** When
+  `--prometheus-token <t>` is set (or `prometheus.token` in
+  config.json), the HTTP server requires
+  `Authorization: Bearer <t>` on every request including
+  `/healthz`; a missing or wrong header gets 401 with a
+  `WWW-Authenticate` challenge. Empty token (default) stays
+  open — localhost-safe.
+- **Per-GPU display-name and color overrides (#14).** Threshold
+  dialog has a new row per card with Name + Color (hex #rrggbb,
+  live swatch). Card title + accent respect the overrides;
+  vendor-reported name stays in logs and the compute-apps list.
+  Stored under `gpuOverrides` in config.json.
+- **Start minimized to tray (#15).** A new checkbox in the
+  threshold dialog persists `ui.startMinimized`; when set,
+  launch (under `--quiet` or `--start-minimized`) hides the
+  window regardless of the persisted visibility state. The
+  v0.18.2 "remember visibility" logic still applies for everyone
+  who doesn't opt in.
+- #10 (AppIndicator / KSNI fallback) deliberately parked — ships
+  the week before first external promotion, or on the first
+  "doesn't work" GH issue.
+
 ## 0.18.3 — 2026-12-13
 
 - About dialog now shows the author alias **omega23gamma**

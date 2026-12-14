@@ -79,9 +79,20 @@ void PrometheusServer::onNewConnection() {
             continue;
         }
         const QByteArray requestLine = sock->readLine();
-        // Drain the rest of the request without parsing — we don't care
-        // about headers, and leaving bytes unread hangs the close on some
-        // kernels.
+        // Parse request headers so bearer-token auth works. Loop until
+        // the empty-line terminator; waitForReadyRead covers the case
+        // where a client sends headers in two packets. The body (if
+        // any) is drained after the header loop.
+        QByteArray authHeader;
+        while (true) {
+            if (!sock->canReadLine() && !sock->waitForReadyRead(10))
+                break;
+            const QByteArray line = sock->readLine().trimmed();
+            if (line.isEmpty()) break;
+            if (line.toLower().startsWith("authorization:"))
+                authHeader = line.mid(14).trimmed();
+        }
+        // Drain any body so close doesn't hang.
         while (sock->bytesAvailable() > 0 || sock->waitForReadyRead(10))
             sock->readAll();
 
@@ -92,8 +103,28 @@ void PrometheusServer::onNewConnection() {
         QByteArray body;
         QByteArray status = "200 OK";
         QByteArray contentType = "text/plain; version=0.0.4; charset=utf-8";
+        QByteArray extraHeaders;
 
-        if (method != "GET") {
+        // #13 — bearer-token auth. When Backend holds a non-empty
+        // token, every request must present `Authorization: Bearer
+        // <token>` or get a 401. /healthz is gated too so a reachable
+        // server never confirms "yes I exist" without the right key.
+        const QByteArray expected = m_backend ? m_backend->prometheusToken().toUtf8() : QByteArray();
+        const bool requireAuth = !expected.isEmpty();
+        bool authenticated = true;
+        if (requireAuth) {
+            authenticated = false;
+            if (authHeader.toLower().startsWith("bearer ")) {
+                const QByteArray given = authHeader.mid(7).trimmed();
+                authenticated = (given == expected);
+            }
+        }
+
+        if (requireAuth && !authenticated) {
+            status = "401 Unauthorized";
+            body = "unauthorized\n";
+            extraHeaders.append("WWW-Authenticate: Bearer realm=\"gpuwatch\"\r\n");
+        } else if (method != "GET") {
             status = "405 Method Not Allowed";
             body = "method not allowed\n";
         } else if (path == "/metrics") {
@@ -112,6 +143,7 @@ void PrometheusServer::onNewConnection() {
         response.append("Content-Type: ").append(contentType).append("\r\n");
         response.append("Content-Length: ")
                 .append(QByteArray::number(body.size())).append("\r\n");
+        response.append(extraHeaders);
         response.append("Connection: close\r\n\r\n");
         response.append(body);
 

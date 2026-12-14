@@ -285,7 +285,14 @@ ApplicationWindow {
                                         spacing: 8
                                         Layout.fillWidth: true
                                         Label {
-                                            text: "#" + modelData.index + "  " + modelData.name
+                                            // Display name override from #14; falls back to the
+                                            // hardware model. Accent colour too — a user can tint
+                                            // a specific card to pick it out of a dense grid.
+                                            text: "#" + modelData.index + "  "
+                                                  + (modelData.displayName && modelData.displayName.length > 0
+                                                     ? modelData.displayName : modelData.name)
+                                            color: modelData.displayColor && modelData.displayColor.length > 0
+                                                   ? modelData.displayColor : theme.foreground
                                             font.pixelSize: 16
                                             font.bold: true
                                             Layout.fillWidth: true
@@ -1039,6 +1046,59 @@ ApplicationWindow {
                             Material.roundedScale: theme.radius
                         }
                     }
+                    // #14 — Per-card display-name + accent-color overrides.
+                    // One narrow row so the thresholds row stays the primary focus.
+                    RowLayout {
+                        spacing: 10
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Name");  Layout.preferredWidth: 46; color: win.subtleFg }
+                        TextField {
+                            objectName: "displayName_" + modelData.index
+                            text: backend.gpuDisplayName(modelData.uuid)
+                            placeholderText: modelData.name
+                            onEditingFinished: backend.setGpuDisplayName(modelData.uuid, text)
+                            Layout.preferredWidth: 220
+                        }
+                        Label { text: qsTr("Color"); Layout.preferredWidth: 42; color: win.subtleFg }
+                        TextField {
+                            objectName: "displayColor_" + modelData.index
+                            text: backend.gpuColor(modelData.uuid)
+                            placeholderText: "#4a90e2"
+                            onEditingFinished: backend.setGpuColor(modelData.uuid, text)
+                            Layout.preferredWidth: 100
+                        }
+                        // Swatch next to the field so the user sees the colour live.
+                        Rectangle {
+                            Layout.preferredWidth: 22; Layout.preferredHeight: 22; radius: 4
+                            color: {
+                                const c = backend.gpuColor(modelData.uuid)
+                                return c && c.length > 0 ? c : "transparent"
+                            }
+                            border.color: win.subtleFg; border.width: 1
+                        }
+                        Button {
+                            text: qsTr("Clear name/colour")
+                            flat: true
+                            onClicked: backend.resetGpuOverride(modelData.uuid)
+                            Material.roundedScale: theme.radius
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+            }
+
+            // #15 — Start minimized toggle. When on, launch hides the
+            // window regardless of its last-known visibility state, so
+            // tray-first users don't get surprised by a popped window
+            // on every login.
+            RowLayout {
+                Layout.fillWidth: true
+                CheckBox {
+                    id: startMinChk
+                    objectName: "startMinimized"
+                    text: qsTr("Start minimized to tray (hide window on launch)")
+                    checked: backend.startMinimized
+                    onToggled: backend.setStartMinimized(checked)
                 }
             }
 

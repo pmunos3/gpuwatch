@@ -132,7 +132,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QGuiApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.18.3");
+    QCoreApplication::setApplicationVersion("0.19.0");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -160,12 +160,28 @@ int main(int argc, char *argv[]) {
         QObject::tr("Append one row per GPU per poll to <file>. Chooses "
                     "JSON Lines for .json/.jsonl and CSV otherwise."),
         "file");
+    QCommandLineOption promTokenOpt("prometheus-token",
+        QObject::tr("Require every /metrics request to present "
+                    "`Authorization: Bearer <token>`. Empty = open "
+                    "(default). Persisted to config.json."),
+        "token");
+    QCommandLineOption dbOpt("db",
+        QObject::tr("Path to the SQLite history DB. Default: "
+                    "$XDG_STATE_HOME/gpuwatch/history.db. Pass an "
+                    "empty string to disable persistence."),
+        "path");
+    QCommandLineOption startMinOpt("start-minimized",
+        QObject::tr("Start with the main window hidden (tray-only). "
+                    "Overrides the persisted visibility state."));
     parser.addOption(oneshotOpt);
     parser.addOption(jsonOpt);
     parser.addOption(quietOpt);
     parser.addOption(promPortOpt);
     parser.addOption(promListenOpt);
     parser.addOption(logOpt);
+    parser.addOption(promTokenOpt);
+    parser.addOption(dbOpt);
+    parser.addOption(startMinOpt);
     // Parse against argv manually, since no QCoreApplication exists yet.
     QStringList args;
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
@@ -178,7 +194,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.18.3");
+    app.setApplicationVersion("0.19.0");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's
@@ -220,6 +236,21 @@ int main(int argc, char *argv[]) {
     }
     if (promOverride)
         backend.setPrometheusConfig(promPort, promListen);
+
+    // #13 — bearer-token override, persisted via backend.
+    if (parser.isSet(promTokenOpt))
+        backend.setPrometheusToken(parser.value(promTokenOpt));
+
+    // #11 — resolve the history DB path. CLI overrides config; the
+    // sentinel empty string disables persistence. Default lives under
+    // $XDG_STATE_HOME/gpuwatch/history.db.
+    if (parser.isSet(dbOpt)) {
+        backend.setHistoryDb(parser.value(dbOpt));
+    } else if (backend.historyDbPath().isEmpty()) {
+        const QString defaultDb = QStandardPaths::writableLocation(
+            QStandardPaths::GenericStateLocation) + "/gpuwatch/history.db";
+        backend.setHistoryDb(defaultDb);
+    }
 
     if (parser.isSet(logOpt)) {
         const QString err = backend.openLog(parser.value(logOpt));
@@ -283,7 +314,13 @@ int main(int argc, char *argv[]) {
         // rsync-driven upgrade is what the user sees as "stale session".
         // Main.qml's `visible: true` already set it visible by here, so
         // in --quiet with no prior-visible flag we hide; otherwise leave.
-        if (quiet && !readWindowWasVisible())
+        // #15 — three-way visibility decision at startup:
+        //   1. --start-minimized CLI OR config ui.startMinimized true
+        //      → hide (user policy wins)
+        //   2. --quiet AND last state was NOT visible → hide (v0.18.2)
+        //   3. everything else: leave Main.qml's `visible: true`
+        const bool forceMin = parser.isSet(startMinOpt) || backend.startMinimized();
+        if (forceMin || (quiet && !readWindowWasVisible()))
             mainWindow->hide();
         // Persist visibility going forward so the next restart can
         // make the same call.

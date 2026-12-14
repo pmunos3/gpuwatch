@@ -696,6 +696,111 @@ private slots:
         QCOMPARE(b.thresholdAxis("u2", "notAnAxis"), 0.0);
     }
 
+    void historyPersistsAcrossReopen() {
+        // #11 — SQLite-backed history. Open a Backend against a
+        // scratch DB path, poll a fake GPU for a few ticks, close,
+        // reopen, and confirm the samples come back. Uses the public
+        // setCommand + QProcess fake-nvidia-smi pattern.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString dbPath = dir.filePath("history.db");
+
+        // Scratch fake-nvidia-smi: echo one plausible CSV header + row.
+        QString fake = dir.filePath("fake-nvidia-smi");
+        QFile f(fake);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(
+            "#!/bin/sh\n"
+            "echo 'index, name, temperature.gpu, power.draw [W], memory.total [MiB], "
+            "memory.reserved [MiB], memory.free [MiB], memory.used [MiB], "
+            "utilization.memory [%], utilization.gpu [%], uuid, serial, fan.speed [%], pci.bus_id'\n"
+            "echo '0, Test GPU, 62, 150 W, 12288 MiB, 0 MiB, 10000 MiB, 2288 MiB, "
+            "20, 42, GPU-ABC, N/A, 55, 00000000:01:00.0'\n"
+            "echo P ENDMARK\n");
+        f.close();
+        QVERIFY(QFile::setPermissions(fake, QFile::ReadOwner | QFile::WriteOwner
+                                             | QFile::ExeOwner));
+
+        {
+            Backend b;
+            b.setHistoryDb(dbPath);
+            b.setCommand(fake, {});
+            b.start();
+            // Let the poll cycle complete at least once.
+            QDeadlineTimer wait(2000);
+            while (!wait.hasExpired() && b.history("GPU-ABC").isEmpty())
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            const auto first = b.history("GPU-ABC");
+            QVERIFY(!first.isEmpty());
+        }
+
+        // Fresh Backend pointed at the same DB — samples should
+        // survive the process-restart equivalent.
+        Backend b2;
+        b2.setHistoryDb(dbPath);
+        const auto after = b2.history("GPU-ABC");
+        QVERIFY(!after.isEmpty());
+        QCOMPARE(after.first().toMap().value("temp").toDouble(), 62.0);
+    }
+
+    void gpuOverridesRoundTripInConfig() {
+        // #14 — per-UUID display-name and hex-color overrides.
+        // Set them, save, reopen Backend on the same config, and
+        // verify both come back; a reset wipes the entry.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfg = dir.filePath("config.json");
+        {
+            Backend b;
+            b.setConfigPath(cfg);
+            b.setGpuDisplayName("GPU-XYZ", "b550-left");
+            b.setGpuColor("GPU-XYZ", "#4a90e2");
+            // Malformed hex ignored.
+            b.setGpuColor("GPU-XYZ", "not-a-color");
+            QCOMPARE(b.gpuDisplayName("GPU-XYZ"), QString("b550-left"));
+            QCOMPARE(b.gpuColor("GPU-XYZ"),       QString("#4a90e2"));
+        }
+        Backend b2;
+        b2.setConfigPath(cfg);
+        QCOMPARE(b2.gpuDisplayName("GPU-XYZ"), QString("b550-left"));
+        QCOMPARE(b2.gpuColor("GPU-XYZ"),       QString("#4a90e2"));
+        b2.resetGpuOverride("GPU-XYZ");
+        QCOMPARE(b2.gpuDisplayName("GPU-XYZ"), QString());
+        QCOMPARE(b2.gpuColor("GPU-XYZ"),       QString());
+    }
+
+    void startMinimizedTogglePersists() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfg = dir.filePath("config.json");
+        {
+            Backend b;
+            b.setConfigPath(cfg);
+            QVERIFY(!b.startMinimized());
+            b.setStartMinimized(true);
+            QVERIFY(b.startMinimized());
+        }
+        Backend b2;
+        b2.setConfigPath(cfg);
+        QVERIFY(b2.startMinimized());
+    }
+
+    void prometheusTokenPersists() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cfg = dir.filePath("config.json");
+        {
+            Backend b;
+            b.setConfigPath(cfg);
+            QCOMPARE(b.prometheusToken(), QString());
+            b.setPrometheusToken("s3cret");
+            QCOMPARE(b.prometheusToken(), QString("s3cret"));
+        }
+        Backend b2;
+        b2.setConfigPath(cfg);
+        QCOMPARE(b2.prometheusToken(), QString("s3cret"));
+    }
+
     void legacyFlatThresholdConfigMigrates() {
         // Old-shape config: {"thresholds": {"uuid": 73.5}}. Load it
         // via setConfigPath and verify the temperature axis is

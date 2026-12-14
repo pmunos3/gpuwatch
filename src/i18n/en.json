@@ -1,6 +1,13 @@
 {
   "Close": "Close",
   "Alert thresholds": "Alert thresholds",
+  "Clear name/colour": "Clear name/colour",
+  "Color": "Color",
+  "Name": "Name",
+  "Path to the SQLite history DB. Default: $XDG_STATE_HOME/gpuwatch/history.db. Pass an empty string to disable persistence.": "Path to the SQLite history DB. Default: $XDG_STATE_HOME/gpuwatch/history.db. Pass an empty string to disable persistence.",
+  "Require every /metrics request to present `Authorization: Bearer <token>`. Empty = open (default). Persisted to config.json.": "Require every /metrics request to present `Authorization: Bearer <token>`. Empty = open (default). Persisted to config.json.",
+  "Start with the main window hidden (tray-only). Overrides the persisted visibility state.": "Start with the main window hidden (tray-only). Overrides the persisted visibility state.",
+  "Start minimized to tray (hide window on launch)": "Start minimized to tray (hide window on launch)",
   "Each card alerts when any axis crosses its threshold. Defaults: %1°C temp, %2% fan, %3% power, %4% util.": "Each card alerts when any axis crosses its threshold. Defaults: %1°C temp, %2% fan, %3% power, %4% util.",
   "Fan": "Fan",
   "Most free VRAM and lowest load — best candidate for a new CUDA/Ollama job": "Most free VRAM and lowest load — best candidate for a new CUDA/Ollama job",
