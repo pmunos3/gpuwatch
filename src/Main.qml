@@ -595,14 +595,6 @@ ApplicationWindow {
         id: aboutPopup
         objectName: "aboutPopup"
         anchors.centerIn: Overlay.overlay
-        // Popups are their own palette scope — without these, Material
-        // controls (SpinBox, TextField, CheckBox) inside render with the
-        // default light-mode colors and become invisible against the
-        // themed dark background.
-        Material.theme: win.Material.theme
-        Material.accent: win.Material.accent
-        Material.foreground: win.Material.foreground
-        Material.background: win.Material.background
         modal: true
         focus: true
         padding: 0
@@ -838,10 +830,6 @@ ApplicationWindow {
         id: historyPopup
         objectName: "historyPopup"
         anchors.centerIn: Overlay.overlay
-        Material.theme: win.Material.theme
-        Material.accent: win.Material.accent
-        Material.foreground: win.Material.foreground
-        Material.background: win.Material.background
         modal: true
         focus: true
         padding: 20
@@ -923,14 +911,9 @@ ApplicationWindow {
                                         ctx.stroke()
                                         ctx.setLineDash([])
                                     }
-                                    // Temp trace. `win.accent` was too dark
-                                    // on dark themes (resolves to a muted
-                                    // accent). `theme.foreground` is the
-                                    // theme's max-contrast colour by design —
-                                    // white on dark, black on light — so the
-                                    // trace stays readable everywhere.
-                                    ctx.strokeStyle = theme.foreground
-                                    ctx.lineWidth = 1.8
+                                    // Temp trace
+                                    ctx.strokeStyle = win.accent
+                                    ctx.lineWidth = 1.5
                                     ctx.beginPath()
                                     for (let i = 0; i < n; ++i) {
                                         const x = (i / (n - 1)) * w
@@ -974,10 +957,6 @@ ApplicationWindow {
         id: thresholds
         objectName: "thresholds"
         anchors.centerIn: Overlay.overlay
-        Material.theme: win.Material.theme
-        Material.accent: win.Material.accent
-        Material.foreground: win.Material.foreground
-        Material.background: win.Material.background
         modal: true
         focus: true
         padding: 20
@@ -1158,10 +1137,6 @@ ApplicationWindow {
         id: hostsPopup
         objectName: "hostsPopup"
         anchors.centerIn: Overlay.overlay
-        Material.theme: win.Material.theme
-        Material.accent: win.Material.accent
-        Material.foreground: win.Material.foreground
-        Material.background: win.Material.background
         modal: true
         focus: true
         padding: 20
@@ -1313,10 +1288,6 @@ ApplicationWindow {
         id: help
         objectName: "help"
         anchors.centerIn: Overlay.overlay
-        Material.theme: win.Material.theme
-        Material.accent: win.Material.accent
-        Material.foreground: win.Material.foreground
-        Material.background: win.Material.background
         modal: true
         focus: true
         padding: 24
