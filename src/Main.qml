@@ -1001,6 +1001,13 @@ ApplicationWindow {
                         elide: Text.ElideRight
                         Layout.preferredWidth: 640
                     }
+                    // Material SpinBox's up/down indicators each eat
+                    // `Material.touchTarget` (48 px) of inner width. The
+                    // old 90–110 px boxes left ≤14 px for the digits,
+                    // so the number was clipped out (user saw only the
+                    // +/− arrows). Each SpinBox below is ≥ 150 px: 96 px
+                    // for the two indicators plus ≥54 px for three-digit
+                    // readouts.
                     RowLayout {
                         spacing: 10
                         Layout.fillWidth: true
@@ -1011,7 +1018,7 @@ ApplicationWindow {
                             from: 30; to: 110; editable: true
                             value: Math.round(backend.thresholdAxis(modelData.uuid, "temp"))
                             onValueModified: backend.setThresholdAxis(modelData.uuid, "temp", value)
-                            Layout.preferredWidth: 110
+                            Layout.preferredWidth: 160
                         }
                         Label { text: "°C"; color: win.subtleFg; Layout.preferredWidth: 22 }
                         // Fan %
@@ -1021,7 +1028,7 @@ ApplicationWindow {
                             from: 0; to: 100; editable: true
                             value: Math.round(backend.thresholdAxis(modelData.uuid, "fanPct"))
                             onValueModified: backend.setThresholdAxis(modelData.uuid, "fanPct", value)
-                            Layout.preferredWidth: 90
+                            Layout.preferredWidth: 150
                         }
                         Label { text: "%"; color: win.subtleFg; Layout.preferredWidth: 14 }
                         // Power % of TDP
@@ -1031,7 +1038,7 @@ ApplicationWindow {
                             from: 0; to: 100; editable: true
                             value: Math.round(backend.thresholdAxis(modelData.uuid, "powerPct"))
                             onValueModified: backend.setThresholdAxis(modelData.uuid, "powerPct", value)
-                            Layout.preferredWidth: 90
+                            Layout.preferredWidth: 150
                         }
                         Label { text: "%"; color: win.subtleFg; Layout.preferredWidth: 14 }
                         // Util %
@@ -1041,7 +1048,7 @@ ApplicationWindow {
                             from: 0; to: 100; editable: true
                             value: Math.round(backend.thresholdAxis(modelData.uuid, "utilPct"))
                             onValueModified: backend.setThresholdAxis(modelData.uuid, "utilPct", value)
-                            Layout.preferredWidth: 90
+                            Layout.preferredWidth: 150
                         }
                         Label { text: "%"; color: win.subtleFg; Layout.preferredWidth: 14 }
                         // Per-card reset to defaults (every axis at once)
@@ -1082,6 +1089,53 @@ ApplicationWindow {
                                 return c && c.length > 0 ? c : "transparent"
                             }
                             border.color: win.subtleFg; border.width: 1
+                        }
+                        // Theme-palette chips. `theme.colors` is a
+                        // QVariantMap populated from the active Omarchy
+                        // theme, so the chips follow whatever keys that
+                        // theme exposes. Theme.accent is prepended so
+                        // the primary accent is always available even
+                        // if a theme doesn't list it under `colors`.
+                        Repeater {
+                            id: paletteChips
+                            // Capture the card's modelData.uuid once —
+                            // the delegate's own `modelData` is a chip
+                            // colour string, so it shadows the outer
+                            // modelData.
+                            property string ownerUuid: modelData.uuid
+                            model: {
+                                const seen = {}
+                                const out = []
+                                const push = function (c) {
+                                    if (!c) return
+                                    const s = c.toString().toLowerCase()
+                                    if (s === "#00000000" || seen[s]) return
+                                    seen[s] = true
+                                    out.push(s)
+                                }
+                                push(theme.accent)
+                                const keys = Object.keys(theme.colors || {})
+                                for (let i = 0; i < keys.length; ++i)
+                                    push(theme.colors[keys[i]])
+                                return out.slice(0, 9)
+                            }
+                            delegate: Rectangle {
+                                Layout.preferredWidth: 20; Layout.preferredHeight: 20
+                                radius: 4
+                                color: modelData
+                                border.color: (backend.gpuColor(paletteChips.ownerUuid) || "").toLowerCase() === modelData
+                                              ? theme.foreground : win.subtleFg
+                                border.width: (backend.gpuColor(paletteChips.ownerUuid) || "").toLowerCase() === modelData ? 2 : 1
+                                MouseArea {
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: backend.setGpuColor(paletteChips.ownerUuid, modelData)
+                                    ToolTip.visible: containsMouse
+                                    ToolTip.delay: 400
+                                    ToolTip.text: modelData
+                                }
+                            }
                         }
                         Button {
                             text: qsTr("Clear name/colour")

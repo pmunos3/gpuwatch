@@ -13,6 +13,26 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.3 — 2026-12-14
+
+- Revert v0.19.2 (the Material-palette-forwarding attempt wasn't
+  the real cause of the blank threshold-dialog numbers, and the
+  history-trace colour change is deferred for its own pass).
+- Fix the blank spin boxes properly. Material SpinBox's up/down
+  indicators each consume `Material.touchTarget` (48 px) of
+  inner width — two indicators eat 96 px out of a SpinBox box.
+  The old 90–110 px preferredWidth left ≤ 14 px for the digits,
+  so the TextInput's `clip: width < implicitWidth` cropped the
+  number out entirely. User saw only the +/− arrows. Widened
+  every SpinBox to ≥ 150 px so three-digit readouts (0–110)
+  have ~54+ px of visible text room.
+- Add a theme-palette chip row to the GPU colour override UI.
+  Up to 9 clickable chips pulled from `theme.accent` +
+  `theme.colors` (deduped, transparent filtered); the chip for
+  the GPU's current colour shows a thick `theme.foreground`
+  border, click to set, hover for the hex tooltip. Follows the
+  active Omarchy theme automatically.
+
 ## 0.19.1 — 2026-12-14
 
 - Fix spurious "0 GPUs over temp" alert — two bugs behind one
