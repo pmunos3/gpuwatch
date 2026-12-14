@@ -13,7 +13,25 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
-## 0.19.0 — unreleased
+## 0.19.1 — 2026-12-14
+
+- Fix spurious "0 GPUs over temp" alert — two bugs behind one
+  symptom:
+  - The alert-summary label counted `tempAlert` only, but
+    `anyAlerting` fires on ANY axis (temp/fan/power/util). A
+    card alerting on power while temp was fine made the badge
+    show `0 GPUs over temp`. Label now sums `anyAxisAlert` and
+    the text reads `N GPUs alerting`.
+  - `readAxis("powerPct")` fell back to raw watts when the
+    vendor didn't report a power cap. `power.limit` was never
+    in the nvidia-smi query, so cap was always 0 — a 3060 pulling
+    150 W compared against a 95 **percent** threshold false-fired
+    on every tick. Added `power.limit` to the query, shifted
+    the CSV parse accordingly, and made "no cap" return 0 so
+    the power axis is treated as N/A (same convention the Intel
+    iGPU uses for temp/fan).
+
+## 0.19.0 — 2026-12-13
 
 - **SQLite history persistence (#11).** The 15-min in-memory
   ring is still there (fast for the on-card sparkline), but every

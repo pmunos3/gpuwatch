@@ -42,7 +42,7 @@ Backend::~Backend() {
 
 QStringList Backend::defaultQueryArgs() {
     return {
-        "--query-gpu=index,name,temperature.gpu,power.draw,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu,uuid,serial,fan.speed,pci.bus_id",
+        "--query-gpu=index,name,temperature.gpu,power.draw,power.limit,memory.total,memory.reserved,memory.free,memory.used,utilization.memory,utilization.gpu,uuid,serial,fan.speed,pci.bus_id",
         "--format=csv",
     };
 }
@@ -839,6 +839,11 @@ QVariantList Backend::parseCsv(const QString &csv, QString *error) {
     };
     for (int i = 1; i < lines.size(); ++i) {
         const QStringList fields = lines[i].split(',');
+        // v0.19.1 adds power.limit at column 4; fall back to the
+        // pre-0.19.1 layout (no power.limit column) when fewer
+        // columns come back, so an older fake-smi test or a vendor
+        // override still parses.
+        const bool hasPowerLimit = fields.size() >= 15;
         if (fields.size() < 10)
             continue;
         QVariantMap row;
@@ -847,20 +852,25 @@ QVariantList Backend::parseCsv(const QString &csv, QString *error) {
         row["name"] = f(1);
         row["temperature"] = f(2);
         row["power"] = f(3);
-        row["memoryTotal"] = f(4);
-        row["memoryReserved"] = f(5);
-        row["memoryFree"] = f(6);
-        row["memoryUsed"] = f(7);
-        row["utilMemory"] = f(8);
-        row["utilGpu"] = f(9);
-        row["uuid"] = fields.size() > 10 ? f(10) : QString();
-        row["serial"] = fields.size() > 11 ? f(11) : QString();
-        row["fan"] = fields.size() > 12 ? f(12) : QString();
-        row["pci"] = fields.size() > 13 ? f(13) : QString();
-        row["memoryUsedMiB"] = num(f(7));
-        row["memoryTotalMiB"] = num(f(4));
-        row["utilGpuPct"] = num(f(9));
-        row["fanPct"] = (fields.size() > 12 && f(12) != "[N/A]") ? num(f(12)) : -1.0;
+        int c = hasPowerLimit ? 4 : 3;   // power.limit column, or reuse power.draw's
+        if (hasPowerLimit)
+            row["powerLimit"] = f(4);
+        else
+            row["powerLimit"] = QString();  // vendor didn't report it
+        row["memoryTotal"] = f(c + 1);
+        row["memoryReserved"] = f(c + 2);
+        row["memoryFree"] = f(c + 3);
+        row["memoryUsed"] = f(c + 4);
+        row["utilMemory"] = f(c + 5);
+        row["utilGpu"] = f(c + 6);
+        row["uuid"] = fields.size() > c + 7 ? f(c + 7) : QString();
+        row["serial"] = fields.size() > c + 8 ? f(c + 8) : QString();
+        row["fan"] = fields.size() > c + 9 ? f(c + 9) : QString();
+        row["pci"] = fields.size() > c + 10 ? f(c + 10) : QString();
+        row["memoryUsedMiB"] = num(f(c + 4));
+        row["memoryTotalMiB"] = num(f(c + 1));
+        row["utilGpuPct"] = num(f(c + 6));
+        row["fanPct"] = (fields.size() > c + 9 && f(c + 9) != "[N/A]") ? num(f(c + 9)) : -1.0;
         row["tempCelsius"] = num(f(2));
         rows.append(row);
     }
@@ -1198,12 +1208,15 @@ static double readAxis(const QVariantMap &row, const QString &axis) {
     if (axis == "fanPct")   return row.value("fanPct").toDouble();
     if (axis == "utilPct")  return row.value("utilGpuPct").toDouble();
     if (axis == "powerPct") {
-        // Convert "123.45 W" + "170 W" cap into % of TDP. The vendor
-        // doesn't always report a cap (Intel iGPU, headless NVIDIA);
-        // fall back to raw watts in those cases and let the user tune.
+        // Convert "123.45 W" + "170 W" cap into % of TDP. When the
+        // vendor doesn't report a cap (Intel iGPU, a card queried
+        // without --query-gpu=power.limit, or any backend that leaves
+        // powerLimit empty), return 0 so applyAlerts treats this axis
+        // as "no data" and skips it. Mixing raw watts into a percent
+        // threshold was a v0.18.0 false-alert source.
         const double watts = row.value("power").toString().split(' ').value(0).toDouble();
         const double cap   = row.value("powerLimit").toString().split(' ').value(0).toDouble();
-        return (cap > 0.0) ? (watts / cap) * 100.0 : watts;
+        return (cap > 0.0) ? (watts / cap) * 100.0 : 0.0;
     }
     return 0.0;
 }

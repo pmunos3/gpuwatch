@@ -141,9 +141,16 @@ ApplicationWindow {
                 Label {
                     objectName: "alertSummary"
                     visible: backend.anyAlerting
-                    text: "⚠ " + qsTr("%n GPUs over temp", "", Object.keys(backend.gpus).reduce(function (n, k) {
-                        return n + (backend.gpus[k].tempAlert ? 1 : 0)
-                    }, 0))
+                    // Alert summary counts ANY axis crossing, not just
+                    // temperature. The old `tempAlert`-only sum could
+                    // read 0 while anyAlerting was true (another axis
+                    // firing), producing a "0 GPUs" badge.
+                    text: {
+                        const n = Object.keys(backend.gpus).reduce(function (acc, k) {
+                            return acc + (backend.gpus[k].anyAxisAlert ? 1 : 0)
+                        }, 0)
+                        return "⚠ " + qsTr("%n GPUs alerting", "", n)
+                    }
                     color: win.alertColor
                     font.pixelSize: 14
                     font.bold: true

@@ -84,7 +84,7 @@
   "No GPUs yet. Press H to add a host.": "No GPUs yet. Press H to add a host.",
   "%1 is at %2°C (threshold %3°C)": "%1 is at %2°C (threshold %3°C)",
   "%1 is back below its threshold.": "%1 is back below its threshold.",
-  "%n GPUs over temp": { "one": "%n GPU over temp", "other": "%n GPUs over temp" },
+  "%n GPUs alerting": { "one": "%n GPU alerting", "other": "%n GPUs alerting" },
   "> %1°C": "> %1°C",
   "nvidia-smi returned no GPU rows": "nvidia-smi returned no GPU rows"
 }
