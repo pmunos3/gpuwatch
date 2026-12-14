@@ -13,6 +13,24 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.2 — 2026-12-14
+
+- Fix invisible numbers in the threshold dialog's spin boxes.
+  Qt Quick Controls Popups are a separate palette scope — they
+  don't inherit the ApplicationWindow's Material.theme /
+  Material.foreground attached properties. On a dark theme the
+  Material-styled SpinBox rendered its text in default light-mode
+  colour (dark ink on dark fill) so you could only see the +/−
+  arrows, not the number itself. Every Popup (About, History,
+  Thresholds, Hosts, Help) now forwards win.Material.* explicitly
+  so nested controls read correctly.
+- Lighten the history-popup temperature trace. The old
+  `win.accent` fill resolved to a muted colour that got lost
+  against the dark card background. Switched to
+  `theme.foreground` (the theme's max-contrast colour, white on
+  dark / black on light) and nudged the line width from 1.5 to
+  1.8 so the trace reads across themes.
+
 ## 0.19.1 — 2026-12-14
 
 - Fix spurious "0 GPUs over temp" alert — two bugs behind one
