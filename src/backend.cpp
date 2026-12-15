@@ -12,6 +12,9 @@
 #include <QJsonValue>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlContext>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
@@ -1318,6 +1321,68 @@ void Backend::resetThresholds(const QString &uuid) {
     if (!m_gpus.isEmpty()) {
         applyAlerts();
         emit gpusChanged();
+    }
+}
+
+// v0.19.5 — lazy main-window support. See backend.h for the reasoning.
+
+void Backend::setLazyMainWindow(QQmlApplicationEngine *engine, const QString &qmlUrl) {
+    m_lazyEngine = engine;
+    m_lazyMainQml = qmlUrl;
+    // Publish a null mainWindow so Tray.qml's guards (`if (!mainWindow)`)
+    // behave until the first showMainWindow() call creates one.
+    if (m_lazyEngine)
+        m_lazyEngine->rootContext()->setContextProperty(
+            "mainWindow", QVariant::fromValue<QObject *>(nullptr));
+}
+
+void Backend::showMainWindow() {
+    if (!m_mainWindow && m_lazyEngine && !m_lazyMainQml.isEmpty()) {
+        QQmlComponent component(m_lazyEngine, QUrl(m_lazyMainQml));
+        if (component.isError()) {
+            qWarning("gpuwatch: lazy Main.qml load failed: %s",
+                qPrintable(component.errorString()));
+            return;
+        }
+        QObject *obj = component.create(m_lazyEngine->rootContext());
+        if (!obj) {
+            qWarning("gpuwatch: lazy Main.qml instantiate failed");
+            return;
+        }
+        m_mainWindow = obj;
+        m_lazyEngine->rootContext()->setContextProperty(
+            "mainWindow", QVariant::fromValue<QObject *>(m_mainWindow));
+        // When the user closes the window, tear it down so the scene
+        // graph + /dev/nvidia* fds go away. The next showMainWindow()
+        // call creates a fresh one. A hidden-but-alive QQuickWindow
+        // was the whole reason for this refactor.
+        QObject::connect(m_mainWindow, SIGNAL(visibleChanged()),
+                         this, SLOT(onMainWindowVisibleChanged()));
+    }
+    if (m_mainWindow) {
+        m_mainWindow->setProperty("visibility", 2 /* AutomaticVisibility */);
+        m_mainWindow->setProperty("visible", true);
+        QMetaObject::invokeMethod(m_mainWindow, "raise");
+        QMetaObject::invokeMethod(m_mainWindow, "requestActivate");
+    }
+}
+
+void Backend::hideMainWindow() {
+    if (m_mainWindow)
+        m_mainWindow->setProperty("visible", false);
+}
+
+void Backend::onMainWindowVisibleChanged() {
+    if (!m_mainWindow) return;
+    const bool v = m_mainWindow->property("visible").toBool();
+    if (!v && m_lazyEngine) {
+        // Lazy path only: destroy on hide so the scene graph is released.
+        // Clear the context property first so any QML binding re-evaluates
+        // against a null handle rather than a dangling one.
+        m_lazyEngine->rootContext()->setContextProperty(
+            "mainWindow", QVariant::fromValue<QObject *>(nullptr));
+        m_mainWindow->deleteLater();
+        m_mainWindow = nullptr;
     }
 }
 

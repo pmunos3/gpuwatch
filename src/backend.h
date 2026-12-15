@@ -128,6 +128,19 @@ public:
     Q_INVOKABLE void renameHost(const QString &id, const QString &displayName);
     QVariantList hosts() const;  // [{id, kind: "local"|"ssh", alias, displayName, status, lastSeenMs, error}]
 
+    // v0.19.5 — lazy main-window support. In --quiet mode with no prior
+    // visibility, main.cpp hands us the engine + the Main.qml URL and
+    // skips the eager engine.load(). The tray then calls
+    // showMainWindow() the first time the user asks for the window;
+    // we create a fresh QQuickWindow, publish it as the "mainWindow"
+    // context property, and show it. On close we deleteLater and clear
+    // the pointer so the next ask gets a new window instead of a leaky
+    // hidden one. This stops the ~30 MB/sec /dev/nvidia* reads a hidden
+    // QQuickWindow was generating via its live scene graph.
+    void setLazyMainWindow(class QQmlApplicationEngine *engine, const QString &qmlUrl);
+    Q_INVOKABLE void showMainWindow();
+    Q_INVOKABLE void hideMainWindow();
+
     static QVariantList parseCsv(const QString &csv, QString *error = nullptr);
     static QVariantList parseComputeApps(const QString &csv);
     // Parse one frame of `intel_gpu_top -J` into the normalized row schema.
@@ -230,6 +243,9 @@ signals:
     void recommendedGpuChanged();
     void startMinimizedChanged();
 
+private slots:
+    void onMainWindowVisibleChanged();
+
 private:
     void loadConfig();
     void saveConfig();
@@ -248,6 +264,13 @@ private:
     // a sensible default (NVIDIA) when the result is empty.
     static QList<GpuSource::Vendor> probeSshVendors(const QString &alias);
     GpuSource *localSource() const;
+
+    // Lazy main-window state (v0.19.5). Only populated by
+    // setLazyMainWindow(). Null `m_mainWindow` + non-null m_lazyEngine
+    // means "no window yet, create one on first showMainWindow()".
+    class QQmlApplicationEngine *m_lazyEngine = nullptr;
+    QString m_lazyMainQml;
+    QObject *m_mainWindow = nullptr;
 
     QList<GpuSource *> m_sources;  // index 0 is always the local source
     QVariantList m_gpus;

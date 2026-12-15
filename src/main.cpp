@@ -8,7 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 // NOTE: Qt.labs.platform SystemTrayIcon with a Menu wants QApplication +
-// Qt Widgets to get a native menu backend. v0.19.4 tried that briefly
+// Qt Widgets to get a native menu backend. v0.19.5 tried that briefly
 // and QApplication crashed in libnvidia-eglcore on b550's multi-GPU
 // Wayland setup (SEGV during EGL init). Kept QGuiApplication and queued
 // a safer path (software OpenGL attribute, or switch to QSystemTrayIcon)
@@ -139,7 +139,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.19.4");
+    QCoreApplication::setApplicationVersion("0.19.5");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -201,7 +201,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.19.4");
+    app.setApplicationVersion("0.19.5");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's
@@ -300,19 +300,28 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    // Always load Main.qml, even in --quiet mode — the tray's "Show
-    // window" menu item needs a real window object to toggle, and the
-    // systemd service runs with --quiet. In the old code, --quiet
-    // skipped Main.qml entirely and the tray's showMainWindow() hit
-    // `if (!mainWindow) return` as a silent no-op. In --quiet mode
-    // we hide the window immediately after construction so startup
-    // stays tray-only; the user can bring it up on demand.
-    engine.load(QUrl("qrc:/Main.qml"));
-    if (engine.rootObjects().isEmpty())
-        return 1;
+    // v0.19.5 — decide window loading policy up front. A hidden
+    // QQuickWindow keeps a live scene graph that touches /dev/nvidia*
+    // via EGL (~30 MB/sec of reads on 3 GPUs) and slowly leaks retained
+    // allocations. If we're going to start hidden anyway, DON'T
+    // instantiate Main.qml. Instead hand the engine + QML URL to
+    // Backend so the tray's showMainWindow() can lazy-create it on
+    // demand (Backend::setLazyMainWindow / Backend::showMainWindow).
+    // When the user closes the window, Backend destroys it, releasing
+    // the scene graph and the device fds until the next show request.
+    const bool wantsMinimized =
+        parser.isSet(startMinOpt) || backend.startMinimized();
+    const bool startHidden = wantsMinimized || (quiet && !readWindowWasVisible());
 
     QQuickWindow *mainWindow = nullptr;
-    if (auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+    if (startHidden) {
+        backend.setLazyMainWindow(&engine, "qrc:/Main.qml");
+    } else {
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return 1;
+        auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        if (!w) return 1;
         mainWindow = w;
         // --quiet mode is the systemd-service launch: default to hidden
         // so startup is tray-only. BUT: when the previous session (just
@@ -326,16 +335,14 @@ int main(int argc, char *argv[]) {
         //      → hide (user policy wins)
         //   2. --quiet AND last state was NOT visible → hide (v0.18.2)
         //   3. everything else: leave Main.qml's `visible: true`
-        const bool forceMin = parser.isSet(startMinOpt) || backend.startMinimized();
-        if (forceMin || (quiet && !readWindowWasVisible()))
-            mainWindow->hide();
-        // Persist visibility going forward so the next restart can
-        // make the same call.
+        // Non-quiet / "should be visible" path: Main.qml's `visible: true`
+        // already set it visible by here. Persist visibility going forward
+        // so the next restart can make the same call.
         QObject::connect(mainWindow, &QWindow::visibleChanged,
                          [](bool v) { writeWindowVisible(v); });
+        engine.rootContext()->setContextProperty("mainWindow",
+            QVariant::fromValue<QObject *>(mainWindow));
     }
-    engine.rootContext()->setContextProperty("mainWindow",
-        mainWindow ? QVariant::fromValue<QObject *>(mainWindow) : QVariant());
     engine.load(QUrl("qrc:/Tray.qml"));
 
     // Tray.qml's root is SystemTrayIcon, which has no child slot for a

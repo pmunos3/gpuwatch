@@ -42,18 +42,20 @@ SystemTrayIcon {
     // activate may be refused by the compositor (Wayland rejects
     // self-focus from a background process) but the window will at
     // least reappear.
+    // v0.19.5 — the window may not exist yet. Under --quiet with no
+    // prior visibility, main.cpp hands lazy-instantiation off to
+    // Backend::showMainWindow(), which creates the QQuickWindow on
+    // first call, publishes it as the `mainWindow` context property,
+    // and shows it. Subsequent hides destroy it so the scene graph
+    // isn't leaking GPU memory in the background.
     function showMainWindow() {
-        if (!mainWindow) return
-        mainWindow.visibility = Window.Windowed
-        mainWindow.visible = true
-        mainWindow.raise()
-        mainWindow.requestActivate()
+        backend.showMainWindow()
     }
 
     onActivated: function (reason) {
         if (reason === SystemTrayIcon.Trigger || reason === SystemTrayIcon.DoubleClick) {
             if (mainWindow && mainWindow.visible && mainWindow.active)
-                mainWindow.hide()
+                backend.hideMainWindow()
             else
                 showMainWindow()
         }

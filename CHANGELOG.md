@@ -13,6 +13,48 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.5 — 2026-12-15
+
+Hotfix (continued from 0.19.4): slow memory leak and sustained
+30 MB/sec reads from `/dev/nvidia*`. v0.19.4 fixed the fast-path
+leak but the service still climbed past 1 GB within hours on a
+3-GPU host and eventually got OOM-killed.
+
+Root cause: v0.18.1 "always load Main.qml, even in --quiet"
+made the tray's Show-window action work by keeping a real
+QQuickWindow alive. But even with the window hidden, Qt Quick
+kept a live scene graph that touched the NVIDIA EGL path on
+every data signal from Backend. That sustained pull from the
+driver (sampled: 30 MB/sec of reads, all `/dev/nvidia*` fds
+open) accumulated a small retained fraction per tick. Non-
+persistent scene graph + releaseResources() on hide did **not**
+help.
+
+Fix: lazy main-window instantiation. When the service starts
+hidden (--quiet + no prior visibility, or --start-minimized),
+main.cpp **does not load Main.qml**. Instead it hands the
+engine + the Main.qml URL to `Backend::setLazyMainWindow()`.
+The tray's Show-window action now calls
+`Backend::showMainWindow()`, which creates a fresh QQuickWindow
+on first use, publishes it as the `mainWindow` context
+property, and shows it. When the user closes the window,
+`Backend::onMainWindowVisibleChanged()` destroys the window,
+releasing the scene graph and the device fds. Next show
+creates a new one.
+
+Impact, measured on omarchy-b550 (3 × NVIDIA GPUs) with the
+service hidden-at-startup:
+
+| Metric | v0.19.4 | v0.19.5 |
+|---|---|---|
+| Baseline RSS | ~260 MB | **~107 MB** |
+| Growth over 5 min | +1.1 GB | **+0.3 MB** |
+| Read rate from /dev/nvidia* | 30 MB/sec | **0.2 MB/sec** |
+| /dev/nvidia*,renderD128 fds | open | **none** |
+
+The non-quiet / "window should be visible" startup path is
+unchanged.
+
 ## 0.19.4 — 2026-12-15
 
 Hotfix: on v0.19.3 the service was crashing and restarting on b550
