@@ -13,6 +13,23 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.6 — 2026-12-15
+
+Hotfix for v0.19.5. The new lazy-main-window `visibleChanged`
+connect used the string-SIGNAL macro `SIGNAL(visibleChanged())`
+with no argument, but `QWindow::visibleChanged` takes a `bool`.
+Qt logged `"QObject::connect: No such signal Main_QMLTYPE_49::visibleChanged()"`
+and the slot was never wired. Close-the-window therefore did NOT
+destroy the QQuickWindow — stale windows accumulated on every
+open/close cycle and reproduced the exact leak v0.19.5 was meant
+to fix.
+
+Fix: switch to the type-safe new-style connect with
+`&QWindow::visibleChanged`. Also dropped the now-redundant
+`onMainWindowVisibleChanged` slot in favour of a lambda. If the
+QML root is somehow not a QWindow, log a warning and keep
+running — just without the close-destroy path.
+
 ## 0.19.5 — 2026-12-15
 
 Hotfix (continued from 0.19.4): slow memory leak and sustained

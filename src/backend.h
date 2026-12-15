@@ -243,9 +243,6 @@ signals:
     void recommendedGpuChanged();
     void startMinimizedChanged();
 
-private slots:
-    void onMainWindowVisibleChanged();
-
 private:
     void loadConfig();
     void saveConfig();

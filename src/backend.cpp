@@ -15,6 +15,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QWindow>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
@@ -1356,8 +1357,29 @@ void Backend::showMainWindow() {
         // graph + /dev/nvidia* fds go away. The next showMainWindow()
         // call creates a fresh one. A hidden-but-alive QQuickWindow
         // was the whole reason for this refactor.
-        QObject::connect(m_mainWindow, SIGNAL(visibleChanged()),
-                         this, SLOT(onMainWindowVisibleChanged()));
+        //
+        // IMPORTANT: use the type-safe new-style connect with
+        // &QWindow::visibleChanged. The earlier string-SIGNAL form
+        // `SIGNAL(visibleChanged())` silently failed at runtime
+        // ("QObject::connect: No such signal Main_QMLTYPE_49::visibleChanged()")
+        // because QWindow::visibleChanged takes a bool argument,
+        // which the arg-less signature doesn't match. Without the
+        // slot wired, close-the-window never destroyed anything —
+        // stale windows accumulated on every open/close cycle and
+        // reproduced the exact leak this refactor was meant to fix.
+        if (auto *w = qobject_cast<QWindow *>(m_mainWindow)) {
+            QObject::connect(w, &QWindow::visibleChanged, this,
+                [this](bool visible) {
+                    if (!visible && m_mainWindow && m_lazyEngine) {
+                        m_lazyEngine->rootContext()->setContextProperty(
+                            "mainWindow", QVariant::fromValue<QObject *>(nullptr));
+                        m_mainWindow->deleteLater();
+                        m_mainWindow = nullptr;
+                    }
+                });
+        } else {
+            qWarning("gpuwatch: Main.qml root is not a QWindow; close-to-destroy disabled");
+        }
     }
     if (m_mainWindow) {
         m_mainWindow->setProperty("visibility", 2 /* AutomaticVisibility */);
@@ -1370,20 +1392,6 @@ void Backend::showMainWindow() {
 void Backend::hideMainWindow() {
     if (m_mainWindow)
         m_mainWindow->setProperty("visible", false);
-}
-
-void Backend::onMainWindowVisibleChanged() {
-    if (!m_mainWindow) return;
-    const bool v = m_mainWindow->property("visible").toBool();
-    if (!v && m_lazyEngine) {
-        // Lazy path only: destroy on hide so the scene graph is released.
-        // Clear the context property first so any QML binding re-evaluates
-        // against a null handle rather than a dangling one.
-        m_lazyEngine->rootContext()->setContextProperty(
-            "mainWindow", QVariant::fromValue<QObject *>(nullptr));
-        m_mainWindow->deleteLater();
-        m_mainWindow = nullptr;
-    }
 }
 
 QVariantList Backend::hosts() const {
