@@ -13,6 +13,45 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.4 — 2026-12-15
+
+Hotfix: on v0.19.3 the service was crashing and restarting on b550
+every 40 s–3 min after being OOM-killed. Memory grew ~8 MB/sec to
+1.5 GB. Three concrete bugs, one critical:
+
+- **GpuSource memory leak** (critical): `m_rawAccum` was being
+  appended to on every `nvidia-smi -lms 1000` chunk but only
+  cleared on process start or exit. The subprocess runs forever,
+  so the accumulator grew forever. Its only consumer is a
+  one-shot untagged-mode fallback — unreachable once the tagged
+  `G|`/`P|` header arrives. v0.19.4 only appends while the
+  header is still missing, caps the fallback window at 1 MiB,
+  and clears + squeezes once the header is in hand. RSS now
+  flat at ~240 MB across a multi-minute watch.
+- **Alert toasts never fired.** `main.cpp` invoked
+  `showMessage(QString,QString,int,int)` via QMetaObject, but
+  the slot signature is `(QString,QString,MessageIcon,int)`.
+  Qt couldn't match `int` to the enum type and logged
+  `QMetaObject::invokeMethod: No such method ...` — no
+  notification ever appeared. Dropped to the 2-arg form which
+  all backends support. Labels also renamed from
+  `"GPU over temperature"` to `"GPU alerting"` / "GPU back
+  under threshold" to match the v0.18.0+ per-axis model.
+- **Silent SQLite INSERT failures.** v0.19.0's
+  `appendLongHistory()` never checked `insert.exec()`'s return,
+  so a failing INSERT (e.g. a NULL `host` from a non-SSH source)
+  would silently leave the `samples` table empty while the DB
+  file grew. Now logs `insert.lastError().text()` on the first
+  failure.
+
+Not fixed in this release: the tray-menu `No native Menu
+implementation available` warning. v0.19.4 initially upgraded
+`QGuiApplication` → `QApplication` to get the Qt Widgets menu
+backend, but `QApplication` crashed in `libnvidia-eglcore` on
+b550's multi-GPU Wayland setup during EGL init. Reverted and
+filed as #17 (switch to `QSystemTrayIcon` in C++ or add a
+software-OpenGL attribute).
+
 ## 0.19.3 — 2026-12-14
 
 - Revert v0.19.2 (the Material-palette-forwarding attempt wasn't

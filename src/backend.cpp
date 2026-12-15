@@ -635,7 +635,17 @@ void Backend::appendLongHistory() {
             insert.bindValue(":memTotal", memTotal);
             insert.bindValue(":power",    power);
             insert.bindValue(":fan",      fan);
-            insert.exec();
+            if (!insert.exec()) {
+                // v0.19.3 shipped with a silent INSERT failure that
+                // left the file growing but the table at 0 rows. Log
+                // the first failure so we can diagnose on sight.
+                static bool reported = false;
+                if (!reported) {
+                    reported = true;
+                    qWarning("gpuwatch: history insert failed: %s",
+                        qPrintable(insert.lastError().text()));
+                }
+            }
         }
     }
 

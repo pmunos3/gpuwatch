@@ -7,6 +7,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+// NOTE: Qt.labs.platform SystemTrayIcon with a Menu wants QApplication +
+// Qt Widgets to get a native menu backend. v0.19.4 tried that briefly
+// and QApplication crashed in libnvidia-eglcore on b550's multi-GPU
+// Wayland setup (SEGV during EGL init). Kept QGuiApplication and queued
+// a safer path (software OpenGL attribute, or switch to QSystemTrayIcon)
+// as #17 in the backlog. The "No native Menu implementation available"
+// warning still appears in the logs.
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonArray>
@@ -130,9 +137,9 @@ int runOneshot(bool asJson) {
 int main(int argc, char *argv[]) {
     // Parse command line before creating QGuiApplication, so --oneshot / --json
     // don't need a display. QCoreApplication handles the parser and headless
-    // modes; only interactive mode upgrades to QGuiApplication.
+    // modes; only interactive mode upgrades to QApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.19.3");
+    QCoreApplication::setApplicationVersion("0.19.4");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -194,7 +201,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.19.3");
+    app.setApplicationVersion("0.19.4");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's
@@ -338,18 +345,22 @@ int main(int argc, char *argv[]) {
         QObject *tray = engine.rootObjects().last();
         QObject::connect(&backend, &Backend::alertTriggered, tray,
             [tray](const QString &, const QString &name, double celsius, double threshold) {
+                // 2-arg showMessage: works across all Qt.labs.platform
+                // backends. The 4-arg (title,msg,MessageIcon,ms) form is
+                // dispatched via QMetaObject, but Q_ARG(int, ...) does not
+                // satisfy the enum parameter type — invokeMethod logged
+                // "No such method ...(QString,QString,int,int)" and the
+                // notification never fired.
                 QMetaObject::invokeMethod(tray, "showMessage",
-                    Q_ARG(QString, QObject::tr("GPU over temperature")),
+                    Q_ARG(QString, QObject::tr("GPU alerting")),
                     Q_ARG(QString, QObject::tr("%1 is at %2°C (threshold %3°C)")
-                        .arg(name).arg(qRound(celsius)).arg(qRound(threshold))),
-                    Q_ARG(int, 2 /* Critical */), Q_ARG(int, 6000));
+                        .arg(name).arg(qRound(celsius)).arg(qRound(threshold))));
             });
         QObject::connect(&backend, &Backend::alertCleared, tray,
             [tray](const QString &, const QString &name) {
                 QMetaObject::invokeMethod(tray, "showMessage",
-                    Q_ARG(QString, QObject::tr("GPU back under temperature")),
-                    Q_ARG(QString, QObject::tr("%1 is back below its threshold.").arg(name)),
-                    Q_ARG(int, 1 /* Information */), Q_ARG(int, 3000));
+                    Q_ARG(QString, QObject::tr("GPU back under threshold")),
+                    Q_ARG(QString, QObject::tr("%1 is back below its threshold.").arg(name)));
             });
     }
 

@@ -209,7 +209,20 @@ void GpuSource::startProcess() {
 void GpuSource::onReadyRead() {
     const QByteArray chunk = m_process.readAllStandardOutput();
     m_buffer.append(chunk);
-    m_rawAccum.append(chunk);
+    // m_rawAccum is a one-shot fallback for the untagged case (no G|/P|
+    // header ever arrived from nvidia-smi). Once either tagged header
+    // is in hand, the fallback path is unreachable, so appending to the
+    // accumulator just grows memory forever on a long-lived `-lms 1000`
+    // subprocess (v0.19.3 service was climbing to 1.5 GB in minutes and
+    // getting OOM-killed). Only keep bytes while we're still waiting
+    // for the first header; cap at 1 MiB in the pathological case.
+    if (m_gpuHeader.isEmpty() && m_procHeader.isEmpty()) {
+        if (m_rawAccum.size() + chunk.size() <= 1 * 1024 * 1024)
+            m_rawAccum.append(chunk);
+    } else if (!m_rawAccum.isEmpty()) {
+        m_rawAccum.clear();
+        m_rawAccum.squeeze();
+    }
     if (m_vendor == VendorIntel || m_vendor == VendorAmd) {
         // Both Intel (intel_gpu_top -J, continuous JSON array) and AMD
         // (rocm-smi -j in a shell loop, one JSON object per cycle)
