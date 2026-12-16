@@ -13,6 +13,16 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.9 — 2026-12-16
+
+CI/Release-workflow fix: Qt 6.7+ `QStandardPaths::GenericStateLocation`
+broke the Ubuntu 24.04 AppImage build runner (Qt 6.4). Replaced with
+an inline `$XDG_STATE_HOME`-with-`~/.local/state`-fallback helper
+that works on every Qt 6. Behaviour identical; local Qt 6.7+ builds
+unchanged. The automated AppImage asset will now attach to the
+release instead of the Release workflow failing silently as it has
+since v0.19.0.
+
 ## 0.19.8 — 2026-12-15
 
 Real fix for the "window-visible leaks and climbs CPU" bug.

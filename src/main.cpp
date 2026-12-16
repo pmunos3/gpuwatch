@@ -8,7 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 // NOTE: Qt.labs.platform SystemTrayIcon with a Menu wants QApplication +
-// Qt Widgets to get a native menu backend. v0.19.8 tried that briefly
+// Qt Widgets to get a native menu backend. v0.19.9 tried that briefly
 // and QApplication crashed in libnvidia-eglcore on b550's multi-GPU
 // Wayland setup (SEGV during EGL init). Kept QGuiApplication and queued
 // a safer path (software OpenGL attribute, or switch to QSystemTrayIcon)
@@ -42,9 +42,21 @@ namespace {
 // → systemd restart) doesn't wipe the user's "I had the window open"
 // state. Stored under XDG_STATE_HOME as a one-byte file; tiny on
 // purpose so no QSettings contention with Backend's config.json.
+//
+// NOTE on portability: `QStandardPaths::GenericStateLocation` is Qt
+// 6.7+ only. Ubuntu 24.04 (the Release workflow runner) still ships
+// Qt 6.4, so compiling against that enum there fails. Resolve the
+// path by hand from `$XDG_STATE_HOME` with the spec's `~/.local/state`
+// fallback — same behaviour, works on every Qt 6.
+QString xdgStateHome() {
+    const QByteArray env = qgetenv("XDG_STATE_HOME");
+    if (!env.isEmpty())
+        return QString::fromLocal8Bit(env);
+    return QDir::homePath() + "/.local/state";
+}
+
 QString windowStateFile() {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
-    return dir + "/gpuwatch/window-visible";
+    return xdgStateHome() + "/gpuwatch/window-visible";
 }
 
 bool readWindowWasVisible() {
@@ -139,7 +151,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.19.8");
+    QCoreApplication::setApplicationVersion("0.19.9");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -201,7 +213,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.19.8");
+    app.setApplicationVersion("0.19.9");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's
@@ -254,9 +266,7 @@ int main(int argc, char *argv[]) {
     if (parser.isSet(dbOpt)) {
         backend.setHistoryDb(parser.value(dbOpt));
     } else if (backend.historyDbPath().isEmpty()) {
-        const QString defaultDb = QStandardPaths::writableLocation(
-            QStandardPaths::GenericStateLocation) + "/gpuwatch/history.db";
-        backend.setHistoryDb(defaultDb);
+        backend.setHistoryDb(xdgStateHome() + "/gpuwatch/history.db");
     }
 
     if (parser.isSet(logOpt)) {
@@ -300,7 +310,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    // v0.19.8 — decide window loading policy up front. A hidden
+    // v0.19.9 — decide window loading policy up front. A hidden
     // QQuickWindow keeps a live scene graph that touches /dev/nvidia*
     // via EGL (~30 MB/sec of reads on 3 GPUs) and slowly leaks retained
     // allocations. If we're going to start hidden anyway, DON'T
