@@ -1353,33 +1353,19 @@ void Backend::showMainWindow() {
         m_mainWindow = obj;
         m_lazyEngine->rootContext()->setContextProperty(
             "mainWindow", QVariant::fromValue<QObject *>(m_mainWindow));
-        // When the user closes the window, tear it down so the scene
-        // graph + /dev/nvidia* fds go away. The next showMainWindow()
-        // call creates a fresh one. A hidden-but-alive QQuickWindow
-        // was the whole reason for this refactor.
-        //
-        // IMPORTANT: use the type-safe new-style connect with
-        // &QWindow::visibleChanged. The earlier string-SIGNAL form
-        // `SIGNAL(visibleChanged())` silently failed at runtime
-        // ("QObject::connect: No such signal Main_QMLTYPE_49::visibleChanged()")
-        // because QWindow::visibleChanged takes a bool argument,
-        // which the arg-less signature doesn't match. Without the
-        // slot wired, close-the-window never destroyed anything —
-        // stale windows accumulated on every open/close cycle and
-        // reproduced the exact leak this refactor was meant to fix.
-        if (auto *w = qobject_cast<QWindow *>(m_mainWindow)) {
-            QObject::connect(w, &QWindow::visibleChanged, this,
-                [this](bool visible) {
-                    if (!visible && m_mainWindow && m_lazyEngine) {
-                        m_lazyEngine->rootContext()->setContextProperty(
-                            "mainWindow", QVariant::fromValue<QObject *>(nullptr));
-                        m_mainWindow->deleteLater();
-                        m_mainWindow = nullptr;
-                    }
-                });
-        } else {
-            qWarning("gpuwatch: Main.qml root is not a QWindow; close-to-destroy disabled");
-        }
+        // v0.19.7 — keep the window alive once created. Earlier
+        // versions destroyed the QQuickWindow on hide to try to free
+        // its scene graph + /dev/nvidia* fds, but QQmlComponent::create
+        // followed by deleteLater does NOT release Qt's EGL/OpenGL
+        // resources: every open/close cycle leaked fds and climbed
+        // RSS by ~5 MB/sec under light use, eventually OOM-killing
+        // the service. v0.19.5's lazy *first create* is the real fix
+        // for the hidden-at-startup case (measured 109 MB flat, zero
+        // /dev/nvidia* fds when the window is never opened). After
+        // the first show, we keep that one window and just toggle
+        // visibility, like v0.18.1 did. Bounded cost: one GL context
+        // for the service lifetime after first use, versus unbounded
+        // growth per cycle.
     }
     if (m_mainWindow) {
         m_mainWindow->setProperty("visibility", 2 /* AutomaticVisibility */);

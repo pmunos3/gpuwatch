@@ -8,7 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 // NOTE: Qt.labs.platform SystemTrayIcon with a Menu wants QApplication +
-// Qt Widgets to get a native menu backend. v0.19.6 tried that briefly
+// Qt Widgets to get a native menu backend. v0.19.7 tried that briefly
 // and QApplication crashed in libnvidia-eglcore on b550's multi-GPU
 // Wayland setup (SEGV during EGL init). Kept QGuiApplication and queued
 // a safer path (software OpenGL attribute, or switch to QSystemTrayIcon)
@@ -139,7 +139,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.19.6");
+    QCoreApplication::setApplicationVersion("0.19.7");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -201,7 +201,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.19.6");
+    app.setApplicationVersion("0.19.7");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's
@@ -300,7 +300,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    // v0.19.6 — decide window loading policy up front. A hidden
+    // v0.19.7 — decide window loading policy up front. A hidden
     // QQuickWindow keeps a live scene graph that touches /dev/nvidia*
     // via EGL (~30 MB/sec of reads on 3 GPUs) and slowly leaks retained
     // allocations. If we're going to start hidden anyway, DON'T

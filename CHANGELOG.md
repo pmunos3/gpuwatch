@@ -13,6 +13,21 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.7 — 2026-12-15
+
+Followup to v0.19.5/6 lazy main-window. The destroy-on-hide
+path leaked: `QQmlComponent::create` + `deleteLater` on a
+QQuickWindow does NOT release Qt's EGL/OpenGL resources,
+so every open/close cycle piled up `/dev/nvidia*` fds and
+climbed RSS by ~5 MB/sec under light use. v0.19.5 (lazy
+first-create) IS the right fix for the hidden-at-startup
+case — measured 109 MB flat, zero `/dev/nvidia*` fds when
+the window is never opened — but destroying on close was
+not. v0.19.7 keeps the single lazily-created window alive
+for the service lifetime and just toggles visibility on
+hide, like v0.18.1 did. Bounded cost: one GL context after
+first show; no unbounded growth per cycle.
+
 ## 0.19.6 — 2026-12-15
 
 Hotfix for v0.19.5. The new lazy-main-window `visibleChanged`
