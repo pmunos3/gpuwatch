@@ -710,6 +710,7 @@ ApplicationWindow {
                                         }
                                         Canvas {
                                             anchors.fill: parent
+                                            renderStrategy: Canvas.Threaded
                                             onPaint: {
                                                 const ctx = getContext("2d")
                                                 ctx.reset()
@@ -884,6 +885,7 @@ ApplicationWindow {
                                 id: canv
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 100
+                                renderStrategy: Canvas.Threaded
                                 property var samples: backend.history(modelData.uuid)
                                 onPaint: {
                                     const ctx = getContext("2d")

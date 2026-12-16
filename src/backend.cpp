@@ -577,11 +577,23 @@ QVariantList Backend::history(const QString &uuid) const {
     if (m_historyDb.isOpen()) {
         QVariantList out;
         QSqlQuery q(m_historyDb);
+        // v0.19.8 — cap at the last 300 samples. The history trace
+        // Canvas is ~500 px wide; rendering all 86,400 samples from
+        // a 24h ring onto 500 pixels wastes ~170× work and is where
+        // the "window visible leaks ~5 MB/sec and CPU climbs
+        // linearly with uptime" bug came from. Each model-changed
+        // tick calls this for every GPU, and at 13h uptime the list
+        // was 49k items × 5 QVariantMaps = ~740k QVariant allocations
+        // per second across 3 GPUs. 300 samples is 5 min of trace
+        // at 1 Hz, enough for the current Canvas resolution. Queries
+        // are also now ORDER BY ts DESC LIMIT so SQLite can short-
+        // circuit the scan against the (uuid, ts) index.
         q.prepare(QStringLiteral(
             "SELECT ts, temp, util, power, mem_used FROM samples "
-            "WHERE uuid = :uuid ORDER BY ts ASC"));
+            "WHERE uuid = :uuid ORDER BY ts DESC LIMIT 300"));
         q.bindValue(":uuid", uuid);
         if (q.exec()) {
+            QVariantList rev;
             while (q.next()) {
                 QVariantMap s;
                 s["t"]       = q.value(0).toLongLong();
@@ -589,8 +601,10 @@ QVariantList Backend::history(const QString &uuid) const {
                 s["util"]    = q.value(2).toDouble();
                 s["power"]   = q.value(3).toDouble();
                 s["memUsed"] = q.value(4).toDouble();
-                out.append(s);
+                rev.append(s);
             }
+            for (int i = rev.size() - 1; i >= 0; --i)
+                out.append(rev.at(i));
         }
         return out;
     }
