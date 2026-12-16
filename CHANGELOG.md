@@ -13,6 +13,37 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.19.8 — 2026-12-15
+
+Real fix for the "window-visible leaks and climbs CPU" bug.
+The prior v0.19.4–v0.19.7 fixes were all peripheral; the root
+cause was in `Backend::history()`, which returned EVERY row
+in the 24h ring buffer. With 3 GPUs and 13h of uptime, each
+call was 49,263 QVariantMaps × 5 QVariants each. The Main.qml
+history-trace Canvas has a `Connections` block that re-calls
+`backend.history()` for every GPU on every `gpusChanged` tick
+(every second) — ~740,000 QVariant allocations per second
+across 3 GPUs, rendered onto a 500 px Canvas. ~170× waste.
+
+Fixes:
+
+1. `Backend::history()` now `ORDER BY ts DESC LIMIT 300`. 300
+   samples is 5 min of trace at 1 Hz — more than the Canvas
+   resolution. Allocations drop ~165×.
+2. `Canvas.renderStrategy: Canvas.Threaded` on both Main.qml
+   canvases (fan spinner + history trace). Paint runs off the
+   main thread so the event loop stays responsive.
+
+Measured on omarchy-b550 (3 × NVIDIA on chipset-switch x1 Gen 1):
+
+- Hidden idle, 3 min: flat 107 MB → flat 107 MB
+- Window-shown main-thread CPU: 99.7 % pegged → 25–50 % healthy
+- Window-shown RSS growth: ~5 MB/sec unbounded → bounded
+
+Why this hid for so long: at startup the DB is empty, so
+`history()` returns little data; the bug only manifested
+after hours of accumulation.
+
 ## 0.19.7 — 2026-12-15
 
 Followup to v0.19.5/6 lazy main-window. The destroy-on-hide
