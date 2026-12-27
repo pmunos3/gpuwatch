@@ -13,6 +13,15 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.20.2 — 2026-12-27
+
+`detectLocalVendors()` still gated the AMD source on `haveCmd("rocm-smi")`,
+which defeated the whole v0.20.0 fallback — on a host with an amdgpu
+card but no ROCm userspace (Polaris, Lexa, etc.), the AMD source
+never spawned, so neither sysfs nor rocm-smi got exercised. b550's
+RX 550 LP was the canonical case. Dropping the gate lets the sysfs
+emitter pick its own track at startup as designed.
+
 ## 0.20.1 — 2026-12-27
 
 `gpuwatch --version` and the About dialog now report the correct

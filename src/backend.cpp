@@ -548,29 +548,32 @@ QList<GpuSource::Vendor> Backend::detectLocalVendors() {
     // needs CAP_PERFMON — we discover that at stream time, not here.
     if (ids.contains("0x8086") && haveCmd("intel_gpu_top"))
         out.append(GpuSource::VendorIntel);
-    // AMD: amdgpu-driven card + rocm-smi from ROCm. Hosts with only the
-    // open-source amdgpu kernel driver and no ROCm userspace won't show up
-    // here — that's deliberate, since rocm-smi is the only driverless way
-    // to read these metrics at the moment. radeontop would need its own
-    // parser; left for a later version.
-    if (ids.contains("0x1002") && haveCmd("rocm-smi"))
+    // AMD: amdgpu-driven card in /sys/class/drm. v0.20.0 moved the AMD
+    // source to a two-track emitter (rocm-smi when it covers the card,
+    // sysfs/hwmon/DRM otherwise), so rocm-smi is no longer gating:
+    // Polaris + Lexa + any other non-ROCm amdgpu card goes through the
+    // sysfs path. The emitter script picks its own track at startup.
+    if (ids.contains("0x1002"))
         out.append(GpuSource::VendorAmd);
-    // Escape hatches for hosts where autodetect fails (unusual DRM wiring,
-    // vendor-locked kernels, docker containers without /sys bind-mounted):
-    // GPUWATCH_FORCE_VENDORS=nvidia,intel,amd forces specific sources on
-    // regardless of what /sys/class/drm reports. Also used for development
-    // on boxes that don't have the real hardware.
+    // Escape hatch for hosts where autodetect is wrong (unusual DRM wiring,
+    // vendor-locked kernels, docker containers without /sys bind-mounted),
+    // and the lever the test suite pulls to pin a vendor set on a mixed
+    // machine. v0.20.2 clarified the semantics: when set, it REPLACES the
+    // autodetected list rather than augmenting it, so a machine with a
+    // real AMD card can still run a nvidia-only test pass.
     const QByteArray forced = qgetenv("GPUWATCH_FORCE_VENDORS");
     if (!forced.isEmpty()) {
+        QList<GpuSource::Vendor> forcedOut;
         for (const QByteArray &v : forced.toLower().split(',')) {
             const QByteArray t = v.trimmed();
-            if (t == "nvidia" && !out.contains(GpuSource::VendorNvidia))
-                out.append(GpuSource::VendorNvidia);
-            else if (t == "intel" && !out.contains(GpuSource::VendorIntel))
-                out.append(GpuSource::VendorIntel);
-            else if (t == "amd" && !out.contains(GpuSource::VendorAmd))
-                out.append(GpuSource::VendorAmd);
+            if (t == "nvidia" && !forcedOut.contains(GpuSource::VendorNvidia))
+                forcedOut.append(GpuSource::VendorNvidia);
+            else if (t == "intel" && !forcedOut.contains(GpuSource::VendorIntel))
+                forcedOut.append(GpuSource::VendorIntel);
+            else if (t == "amd" && !forcedOut.contains(GpuSource::VendorAmd))
+                forcedOut.append(GpuSource::VendorAmd);
         }
+        return forcedOut;
     }
     return out;
 }

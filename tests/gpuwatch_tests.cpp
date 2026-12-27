@@ -207,6 +207,9 @@ private slots:
         // addHost spawns `ssh <alias> nvidia-smi ...`. We PATH-shadow ssh with
         // a fake that emits a different card per alias, and check Backend
         // merges rows from local + both remotes with the host field stamped.
+        // v0.20.2: pin the local host to nvidia-only — on a mixed-vendor
+        // box like b550 the autodetect would also spin up an AMD source.
+        qputenv("GPUWATCH_FORCE_VENDORS", "nvidia");
         QTemporaryDir dir;
         const QString fakeSsh = dir.filePath("ssh");
         QVERIFY(write(fakeSsh, QByteArray(
@@ -278,6 +281,7 @@ private slots:
         // replies "nvidia,intel,"; the stream command (nvidia-smi /
         // intel_gpu_top) also returns a tiny valid payload so the sources
         // reach the Ok state and show up in gpus().
+        qputenv("GPUWATCH_FORCE_VENDORS", "nvidia");
         QTemporaryDir dir;
         const QString fakeSsh = dir.filePath("ssh");
         QVERIFY(write(fakeSsh, QByteArray(
@@ -335,6 +339,7 @@ private slots:
     }
 
     void loadConfigWithVendorsSkipsProbe() {
+        qputenv("GPUWATCH_FORCE_VENDORS", "nvidia");
         // When the stored config already lists vendors, Backend must honor
         // them without asking SSH anything. Point ssh at /bin/false so any
         // attempted probe is unambiguously a failure the test can catch.
@@ -367,6 +372,7 @@ private slots:
     }
 
     void removeHostDropsItsRows() {
+        qputenv("GPUWATCH_FORCE_VENDORS", "nvidia");
         QTemporaryDir dir;
         const QString fakeSsh = dir.filePath("ssh");
         QVERIFY(write(fakeSsh, QByteArray(
