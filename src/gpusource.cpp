@@ -48,33 +48,47 @@ QString buildIntelCmd() {
         "fi";
 }
 
-// rocm-smi -j emits one complete JSON object per invocation (not a stream),
-// so we wrap it in a sampling loop that prints each dump followed by a
-// newline — the JSON frame parser in GpuSource splits on brace depth, so
-// the newline is cosmetic. Sampling interval is fixed at 1 s to match
-// NVIDIA's `-lms 1000`. rocm-smi runs unprivileged in most configurations
-// (it reads /sys/class/drm/card*/device/); the sudo-n fallback is still
-// here so hosts that put the sensors behind root (older kernel configs,
-// container contexts) keep working.
+// AMD source: ship the shell emitter as a resource-embedded script so
+// the same code path works for local and SSH sources without an extra
+// install step on the remote. We wrap the script in a quoted heredoc
+// (`bash <<'TOKEN'`) — single-quoted so bash does zero expansion on it,
+// and TOKEN is picked to not appear anywhere in the body. For a local
+// source, `sh -c` runs the heredoc directly; for an SSH source, ssh
+// sends the whole heredoc as one argv string and the remote `sh`
+// evaluates it the same way. The script picks its own track at
+// startup — rocm-smi if any card* is reported, sysfs/hwmon otherwise.
 QString buildAmdCmd() {
-    // Two rocm-smi dumps per cycle: metrics first, then the per-PID
-    // process list. They're independent JSON objects, so the brace-depth
-    // framer in GpuSource picks them off one by one; the parser side
-    // tells them apart by their root keys (`card0`/`card1` vs numeric
-    // PIDs). `--showpids` is not always compiled in on older ROCm
-    // builds, so we silence stderr on it — a missing option means no
-    // process list that cycle, not a crash.
-    return
-        "trap 'trap - EXIT INT TERM; kill 0' EXIT INT TERM; "
-        "RSMI=$(command -v rocm-smi) || { echo 'rocm-smi not found' >&2; exit 127; }; "
-        "if sudo -n true 2>/dev/null; then RSMI=\"sudo -n $RSMI\"; fi; "
-        "while :; do "
-        "  $RSMI --showid --showproductname --showtemp --showuse --showmemuse "
-        "    --showmeminfo vram --showpower --showuniqueid -j 2>/dev/null; "
-        "  $RSMI --showpids -j 2>/dev/null || true; "
-        "  echo; "
-        "  sleep 1; "
-        "done";
+    QFile res(QStringLiteral(":/scripts/amdgpu-sysfs.sh"));
+    QString script;
+    if (res.open(QIODevice::ReadOnly))
+        script = QString::fromUtf8(res.readAll());
+    // A caller can override the embedded script with GPUWATCH_AMDGPU_SCRIPT
+    // (dev convenience and the fixture smoke-test). Over SSH the override
+    // reads the script locally and ships its contents in the heredoc; the
+    // remote host doesn't need a matching file.
+    const QByteArray envPath = qgetenv("GPUWATCH_AMDGPU_SCRIPT");
+    if (!envPath.isEmpty()) {
+        QFile f(QString::fromLocal8Bit(envPath));
+        if (f.open(QIODevice::ReadOnly)) script = QString::fromUtf8(f.readAll());
+    }
+    if (script.isEmpty()) {
+        // Last-ditch — tell the user why we have no AMD metrics instead
+        // of silently returning nothing.
+        return "echo 'gpuwatch: amdgpu-sysfs.sh missing from resource bundle' >&2; exit 2";
+    }
+    // Pick a delimiter that can't appear in the script body. The token
+    // includes an rfc4122-like unlikely marker so hand-edits of the
+    // script don't collide. assert at runtime just in case.
+    static const QString token = QStringLiteral("GPUWATCH_AMD_SYSFS_HEREDOC_8f0c3a1c");
+    if (script.contains(token))
+        return "echo 'gpuwatch: heredoc token collided with script body' >&2; exit 2";
+    QString cmd;
+    cmd += "trap 'trap - EXIT INT TERM; kill 0' EXIT INT TERM; ";
+    cmd += "exec bash -s <<'" + token + "'\n";
+    cmd += script;
+    if (!cmd.endsWith('\n')) cmd += '\n';
+    cmd += token + "\n";
+    return cmd;
 }
 }  // namespace
 
@@ -269,10 +283,19 @@ void GpuSource::processJsonFrames(const QByteArray &chunk) {
                     }
                     emitWithProcs(std::move(rows));
                 } else {
-                    // AMD frames come in two kinds: metrics (keys start
-                    // with `card`) and process lists (keys are PIDs).
-                    // Try metrics first; if nothing came back, try procs.
-                    QVariantList metrics = Backend::parseRocmSmi(frame);
+                    // AMD frames come in four kinds now:
+                    //   rocm-smi metrics (top-level `card*` keys)
+                    //   rocm-smi --showpids (top-level numeric keys)
+                    //   sysfs metrics  ({"gpuwatch_amdgpu_sysfs": …})
+                    //   sysfs pids     ({"gpuwatch_amdgpu_sysfs_pids": …})
+                    // Try the sysfs shapes first (distinctive root key is
+                    // a cheap check), then fall through to the rocm-smi
+                    // parsers for ROCm hosts. All four produce rows in
+                    // the same schema so the rest of this function stays
+                    // vendor-agnostic.
+                    QVariantList metrics = Backend::parseAmdSysfs(frame);
+                    if (metrics.isEmpty())
+                        metrics = Backend::parseRocmSmi(frame);
                     if (!metrics.isEmpty()) {
                         for (int r = 0; r < metrics.size(); ++r) {
                             QVariantMap row = metrics[r].toMap();
@@ -292,7 +315,9 @@ void GpuSource::processJsonFrames(const QByteArray &chunk) {
                         emitWithProcs(std::move(metrics));
                         continue;
                     }
-                    QVariantList procs = Backend::parseRocmPids(frame);
+                    QVariantList procs = Backend::parseAmdSysfsPids(frame);
+                    if (procs.isEmpty())
+                        procs = Backend::parseRocmPids(frame);
                     if (procs.isEmpty()) continue;
                     // Stamp each proc's uuid from the card index. Falls
                     // back to the first known UUID when the dump didn't

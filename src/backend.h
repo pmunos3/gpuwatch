@@ -159,6 +159,23 @@ public:
     // one, otherwise the first local card).
     static QVariantList parseRocmPids(const QByteArray &frameJson);
 
+    // v0.20.0 — parse one `{"gpuwatch_amdgpu_sysfs":{"cards":[…]}}`
+    // frame emitted by share/gpuwatch-amdgpu-sysfs.sh. Produces the
+    // same row schema as parseRocmSmi so downstream aggregation,
+    // sparkline, alert and Prometheus code don't branch on vendor
+    // beyond what they already do. Stamps `inference=false` on every
+    // row — sysfs-only cards (Polaris and older) have no ROCm, so a
+    // compute-scheduler like inference-atlas wants them filtered out.
+    // Empty list on malformed input.
+    static QVariantList parseAmdSysfs(const QByteArray &frameJson);
+
+    // v0.20.0 — parse one `{"gpuwatch_amdgpu_sysfs_pids":{"pids":[…]}}`
+    // frame. Each entry becomes a row with pid, name and cardIndex;
+    // uuid is empty, caller stamps it from the matching metrics row by
+    // cardIndex. memoryUsed is left as "[N/A]" — the sysfs path cannot
+    // attribute VRAM to an individual PID the way rocm-smi can.
+    static QVariantList parseAmdSysfsPids(const QByteArray &frameJson);
+
     // Default args used for every source. The caller (tests) can override via
     // setCommand; sources built from config use these.
     static QStringList defaultQueryArgs();

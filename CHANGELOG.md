@@ -13,6 +13,42 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.20.0 — 2026-12-27
+
+AMD cards that have no ROCm now show up alongside the ROCm-capable
+ones. The AMD source gained a sysfs/hwmon/DRM fallback track —
+temperature, power, fan RPM + PWM, VRAM total/used, and GPU busy
+percent come from `/sys/class/drm/card*/device/hwmon/`, and the
+compute-apps list comes from `/proc/*/fd/*` links into
+`/dev/dri/renderD*`. The source picks its track at startup: if
+`rocm-smi -j` returns any `card*` entry it stays on the ROCm track
+(unchanged behaviour), otherwise it falls through to sysfs.
+
+This is the only path that works on Polaris (gfx803) and older
+amdgpu cards, which modern ROCm dropped. b550's RX 550 LP — the
+display card that came in after the 2026-12-27 T400 swap — is now
+visible in gpuwatch; the three RTX 3060s keep running through the
+NVIDIA source as before.
+
+New fields on each AMD row:
+
+- `driver`     — `"amdgpu"` for the sysfs track.
+- `rocm`       — false when metrics come from sysfs, otherwise true.
+- `inference`  — false for sysfs-only cards. A compute scheduler
+                 like inference-atlas filters by this hint.
+- `renderNode` — `renderDN` string for the card, handy for Sunshine
+                 pinning and process attribution.
+- `fanRpm`     — numeric RPM from `fan1_input` (0 on passive cards).
+
+The shell emitter lives in `share/gpuwatch-amdgpu-sysfs.sh`; it is
+bundled into the Qt resource and also installed to
+`${prefix}/share/gpuwatch/`. Standard Omarchy / Arch install;
+no root, no setcap, no sudo.
+
+Tests: a new fixture-based test case runs parseAmdSysfs against a
+captured frame from the b550 RX 550 LP (`tests/fixtures-amdgpu-sysfs.json`)
+and covers the Polaris no-fan / no-unique-id / no-ROCm path.
+
 ## 0.19.9 — 2026-12-16
 
 CI/Release-workflow fix: Qt 6.7+ `QStandardPaths::GenericStateLocation`

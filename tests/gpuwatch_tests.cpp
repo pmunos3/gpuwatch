@@ -611,6 +611,97 @@ private slots:
         QCOMPARE(r1.value("cardIndex").toInt(), 1);
     }
 
+    void parsesAmdSysfsFixtureFromB550() {
+        // v0.20.0 — sysfs/hwmon/DRM fallback for amdgpu cards that
+        // modern ROCm doesn't cover. Fixture was captured on
+        // omarchy-b550 (RX 550 LP, Polaris 12 / Lexa PRO) via
+        // `bash share/gpuwatch-amdgpu-sysfs.sh | head -2`. The card
+        // reports fan1_input as "Invalid argument" (passive / stopped
+        // state), no `unique_id`, and gpu_busy_percent non-zero while
+        // Hyprland idles on it — all three are the canonical
+        // not-well-supported amdgpu defaults the parser must handle
+        // without inventing numbers.
+        QFile f(QFINDTESTDATA("fixtures-amdgpu-sysfs.json"));
+        QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.errorString()));
+        const QList<QByteArray> frames = f.readAll().split('\n');
+        QVERIFY(frames.size() >= 2);  // metrics + pids + trailing empty
+
+        // Metrics frame.
+        const QVariantList metrics = Backend::parseAmdSysfs(frames[0]);
+        QCOMPARE(metrics.size(), 1);
+        const QVariantMap c = metrics.first().toMap();
+        QCOMPARE(c.value("index").toInt(), 4);
+        QVERIFY(c.value("name").toString().contains("Radeon"));
+        QCOMPARE(c.value("driver").toString(), QString("amdgpu"));
+        QCOMPARE(c.value("rocm").toBool(), false);
+        QCOMPARE(c.value("inference").toBool(), false);
+        QCOMPARE(c.value("pci").toString(), QString("0000:04:00.0"));
+        QCOMPARE(c.value("renderNode").toString(), QString("renderD131"));
+        QCOMPARE(c.value("memoryTotalMiB").toLongLong(), qint64(4096));  // 4 GiB
+        // Temp and power are whatever the card was at capture time,
+        // but both must be present and finite — the parser must not
+        // emit NaN or 0 when the sysfs node is there.
+        QVERIFY(c.value("tempCelsius").toDouble() > 0.0);
+        QVERIFY(c.value("tempCelsius").toDouble() < 110.0);
+        QVERIFY(!c.value("power").toString().isEmpty());
+        // Fan is passive on this card; parser must not fabricate an RPM.
+        QCOMPARE(c.value("fanRpm").toDouble(), 0.0);
+        // UUID is empty — GpuSource synthesizes one; the parser leaves it bare.
+        QCOMPARE(c.value("uuid").toString(), QString());
+
+        // Pids frame.
+        const QVariantList pids = Backend::parseAmdSysfsPids(frames[1]);
+        QVERIFY2(!pids.isEmpty(), "expected at least one /dev/dri/renderD* holder");
+        for (const QVariant &v : pids) {
+            const QVariantMap p = v.toMap();
+            QVERIFY(p.value("pid").toString().toInt() > 0);
+            QCOMPARE(p.value("cardIndex").toInt(), 4);
+            // Every row must be deduped on (pid, renderNode). We have
+            // 13 distinct processes on the capture; no pid should appear
+            // twice in the output.
+        }
+        QSet<QString> seen;
+        for (const QVariant &v : pids) seen.insert(v.toMap().value("pid").toString());
+        QCOMPARE(seen.size(), pids.size());
+    }
+
+    void amdSysfsEmptyFrameYieldsNothing() {
+        // A frame shape the parser does not own must leave it empty
+        // rather than crashing or returning a bogus zero-row list.
+        QCOMPARE(Backend::parseAmdSysfs(R"({"something_else": {"cards": []}})").size(), 0);
+        QCOMPARE(Backend::parseAmdSysfs(R"(not even json)").size(), 0);
+        QCOMPARE(Backend::parseAmdSysfs(QByteArray()).size(), 0);
+        // The sysfs-pids parser is symmetric; malformed input is empty.
+        QCOMPARE(Backend::parseAmdSysfsPids(R"({"something_else": {}})").size(), 0);
+        QCOMPARE(Backend::parseAmdSysfsPids(QByteArray()).size(), 0);
+    }
+
+    void amdSysfsHandlesPolarisNullSensors() {
+        // Synthetic frame mirroring a Polaris card at an idle state: no
+        // RPM, no PWM pct, no busy pct, no unique id. Every missing
+        // sensor must come through as a no-op sentinel (empty string,
+        // -1, "[N/A]") and never a fake zero that would poison alerts.
+        const QByteArray frame = R"JSON({"gpuwatch_amdgpu_sysfs":{"cards":[
+            {"index": 0, "pci": "0000:04:00.0", "name": "RX 550 LP",
+             "driver": "amdgpu", "rocm": false,
+             "tempC": 44.00, "powerW": null, "fanRpm": null,
+             "pwmPct": null, "pwmMax": null,
+             "vramTotalB": 4294967296, "vramUsedB": 0, "gpuBusyPct": null,
+             "uniqueId": "", "renderNode": "renderD128"}
+        ]}})JSON";
+        const QVariantList rows = Backend::parseAmdSysfs(frame);
+        QCOMPARE(rows.size(), 1);
+        const QVariantMap r = rows.first().toMap();
+        QCOMPARE(r.value("tempCelsius").toDouble(), 44.0);
+        QCOMPARE(r.value("power").toString(), QString());  // missing, not "0.00 W"
+        QCOMPARE(r.value("fanRpm").toDouble(), 0.0);
+        QCOMPARE(r.value("fanPct").toInt(), -1);  // sentinel for "no PWM"
+        QCOMPARE(r.value("fan").toString(), QString());
+        QCOMPARE(r.value("utilGpu").toString(), QString("0 %"));  // defaulted
+        QCOMPARE(r.value("memoryTotalMiB").toLongLong(), qint64(4096));
+        QCOMPARE(r.value("memoryUsedMiB").toLongLong(), qint64(0));
+    }
+
     void shutdownDoesNotReenterAggregate() {
         // Regression for the ~GpuSource / ~Backend use-after-free: a
         // Backend with a source whose child process is still writing

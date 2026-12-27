@@ -46,3 +46,7 @@ install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/gpuwatch)
 # user's desktop honors.
 install(FILES share/gpuwatch.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
 install(FILES share/gpuwatch-autostart.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/gpuwatch)
+# AMD sysfs emitter: ship alongside the binary so a packaged install
+# has the script on disk too (the resource-embedded copy is the canonical
+# one at runtime; this is handy for debugging and manual invocation).
+install(PROGRAMS share/gpuwatch-amdgpu-sysfs.sh DESTINATION ${CMAKE_INSTALL_DATADIR}/gpuwatch)

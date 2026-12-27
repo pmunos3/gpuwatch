@@ -257,6 +257,157 @@ QVariantList Backend::parseRocmPids(const QByteArray &frameJson) {
     return rows;
 }
 
+namespace {
+// v0.20.0 — JSON value → double for the sysfs frame shape. The emitter
+// prints real numbers (unquoted) and `null` for missing sensors, so this
+// is cheaper and stricter than rocm-smi's string-wrapped values.
+double sysfsNum(const QJsonValue &v) {
+    if (v.isDouble()) return v.toDouble();
+    return qQNaN();
+}
+}  // namespace
+
+QVariantList Backend::parseAmdSysfs(const QByteArray &frameJson) {
+    // {"gpuwatch_amdgpu_sysfs":{"cards":[ {index,pci,name,…}, … ]}}
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(frameJson, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return {};
+    const QJsonObject cards = doc.object().value("gpuwatch_amdgpu_sysfs").toObject();
+    if (cards.isEmpty()) return {};
+    const QJsonArray arr = cards.value("cards").toArray();
+
+    QVariantList rows;
+    for (const QJsonValue &cv : arr) {
+        if (!cv.isObject()) continue;
+        const QJsonObject card = cv.toObject();
+
+        QVariantMap row;
+        row["index"] = card.value("index").toInt();
+
+        QString name = card.value("name").toString();
+        if (name.isEmpty()) name = QStringLiteral("AMD GPU");
+        row["name"] = name;
+
+        const double tempC = sysfsNum(card.value("tempC"));
+        if (std::isfinite(tempC)) {
+            row["tempCelsius"] = tempC;
+            row["temperature"] = QString::number(tempC, 'f', 2);
+        } else {
+            row["tempCelsius"] = 0.0;
+            row["temperature"] = QString();
+        }
+
+        const double powerW = sysfsNum(card.value("powerW"));
+        row["power"] = std::isfinite(powerW)
+            ? QString("%1 W").arg(QString::number(powerW, 'f', 2))
+            : QString();
+
+        // VRAM bytes are integers in the emitted JSON; use toVariant()
+        // to pick up either Double or (future) String safely.
+        const double vramTotal = sysfsNum(card.value("vramTotalB"));
+        const double vramUsed = sysfsNum(card.value("vramUsedB"));
+        auto bytesToMiB = [](double b) -> QString {
+            if (!std::isfinite(b)) return QStringLiteral("[N/A]");
+            return QString("%1 MiB").arg(qint64(b / (1024.0 * 1024.0)));
+        };
+        row["memoryTotal"] = bytesToMiB(vramTotal);
+        row["memoryUsed"] = bytesToMiB(vramUsed);
+        row["memoryFree"] = std::isfinite(vramTotal) && std::isfinite(vramUsed)
+            ? bytesToMiB(vramTotal - vramUsed) : QStringLiteral("[N/A]");
+        row["memoryReserved"] = QStringLiteral("[N/A]");
+        row["memoryTotalMiB"] = std::isfinite(vramTotal)
+            ? qint64(vramTotal / (1024.0 * 1024.0)) : 0;
+        row["memoryUsedMiB"] = std::isfinite(vramUsed)
+            ? qint64(vramUsed / (1024.0 * 1024.0)) : 0;
+
+        // gpu_busy_percent is the amdgpu kernel driver's utilization
+        // sample. It's noisy on some generations but matches what
+        // radeontop and amdgpu_top show.
+        const double util = sysfsNum(card.value("gpuBusyPct"));
+        if (std::isfinite(util)) {
+            row["utilGpuPct"] = util;
+            row["utilGpu"] = QString("%1 %").arg(QString::number(util, 'f', 0));
+        } else {
+            row["utilGpuPct"] = 0.0;
+            row["utilGpu"] = QStringLiteral("0 %");
+        }
+
+        // Memory utilization derived from the VRAM bytes we already have;
+        // amdgpu doesn't export a pre-computed percentage the way rocm-smi
+        // does.
+        if (std::isfinite(vramTotal) && vramTotal > 0 && std::isfinite(vramUsed)) {
+            const double memPct = (vramUsed / vramTotal) * 100.0;
+            row["utilMemory"] = QString("%1 %").arg(QString::number(memPct, 'f', 0));
+        } else {
+            row["utilMemory"] = QStringLiteral("[N/A]");
+        }
+
+        // Fan: fan1_input is RPM, pwm1 is a 0–pwm1_max byte. Keep both
+        // for the GUI (RPM for display, pct for threshold comparison).
+        const double fanRpm = sysfsNum(card.value("fanRpm"));
+        const double pwmPct = sysfsNum(card.value("pwmPct"));
+        row["fanRpm"] = std::isfinite(fanRpm) ? fanRpm : 0.0;
+        if (std::isfinite(pwmPct)) {
+            row["fanPct"] = int(pwmPct);
+            row["fan"] = QString("%1 %").arg(int(pwmPct));
+        } else {
+            row["fanPct"] = -1;
+            row["fan"] = QString();
+        }
+
+        // UUID: amdgpu exposes `unique_id` only on datacenter cards.
+        // When empty, the GpuSource layer synthesizes one from the
+        // source id + card index (same path as Intel iGPU).
+        row["uuid"] = card.value("uniqueId").toString();
+
+        row["serial"] = QStringLiteral("[N/A]");
+        row["pci"] = card.value("pci").toString().isEmpty()
+            ? QStringLiteral("[N/A]")
+            : card.value("pci").toString();
+
+        // v0.20.0 — tag for compute schedulers. sysfs-path cards have
+        // no ROCm, so a tool like inference-atlas filters them out
+        // when picking a target for a workload.
+        row["driver"] = card.value("driver").toString();  // "amdgpu"
+        row["rocm"] = false;
+        row["inference"] = false;
+        row["renderNode"] = card.value("renderNode").toString();
+
+        rows.append(row);
+    }
+    return rows;
+}
+
+QVariantList Backend::parseAmdSysfsPids(const QByteArray &frameJson) {
+    // {"gpuwatch_amdgpu_sysfs_pids":{"pids":[{pid,name,cardIndex,renderNode}, …]}}
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(frameJson, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return {};
+    const QJsonObject root = doc.object().value("gpuwatch_amdgpu_sysfs_pids").toObject();
+    if (root.isEmpty()) return {};
+    const QJsonArray arr = root.value("pids").toArray();
+
+    QVariantList rows;
+    for (const QJsonValue &pv : arr) {
+        if (!pv.isObject()) continue;
+        const QJsonObject p = pv.toObject();
+        QVariantMap row;
+        row["pid"] = QString::number(p.value("pid").toInt());
+        QString name = p.value("name").toString();
+        if (name.isEmpty()) name = QStringLiteral("(unknown)");
+        row["name"] = name;
+        // sysfs can't attribute VRAM to an individual PID. Report N/A
+        // rather than a zero that would look like a real "0 MiB" reading.
+        row["memoryUsed"] = QStringLiteral("[N/A]");
+        row["cardIndex"] = p.value("cardIndex").toInt();
+        row["uuid"] = QString();
+        rows.append(row);
+    }
+    return rows;
+}
+
 QVariantList Backend::parseIntelGpuTop(const QByteArray &frameJson) {
     // Parses one `intel_gpu_top -J` frame into a single normalized row.
     // The frame is a JSON object with nested `period`, `frequency`, `power`,
