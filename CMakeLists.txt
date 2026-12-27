@@ -19,7 +19,14 @@ add_library(gpuwatch_core STATIC ${gpuwatch_sources})
 target_include_directories(gpuwatch_core PUBLIC src)
 target_link_libraries(gpuwatch_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Sql)
-target_compile_options(gpuwatch_core PUBLIC -Wall -Wextra)
+if(MSVC)
+  # MSVC rejects -Wextra; /W4 is the nearest equivalent and the Qt build
+  # on MSVC already carries equivalent warnings. /permissive- turns on
+  # standards-conforming lookup, which Qt 6 assumes.
+  target_compile_options(gpuwatch_core PUBLIC /W4 /permissive-)
+else()
+  target_compile_options(gpuwatch_core PUBLIC -Wall -Wextra)
+endif()
 
 add_executable(gpuwatch src/main.cpp src/resources.qrc)
 target_link_libraries(gpuwatch PRIVATE gpuwatch_core)
