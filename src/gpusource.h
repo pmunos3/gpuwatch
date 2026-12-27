@@ -121,4 +121,9 @@ private:
     qint64 m_lastUpdatedMs = 0;
     int m_consecutiveFailures = 0;
     bool m_stopping = false;
+    // Windows-native NVIDIA mode: nvidia-smi.exe is invoked directly (no
+    // shell wrapper), so onReadyRead has to prepend "G|" to every raw CSV
+    // line before processLine() sees it. On Linux this stays false and the
+    // shell wrapper does the tagging.
+    bool m_prefixRawWithG = false;
 };

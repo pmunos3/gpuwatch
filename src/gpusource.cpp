@@ -135,8 +135,30 @@ void GpuSource::configureLocal(Vendor vendor, const QStringList &queryArgs) {
     m_isLocal = true;
     m_vendor = vendor;
     m_sshAlias.clear();
+    m_prefixRawWithG = false;
+#ifdef Q_OS_WIN
+    // Windows has no POSIX shell to pipe nvidia-smi through sed + sleep
+    // loops the way the Linux path does. For v0.21+ Windows ships with
+    // NVIDIA monitoring only (no PID attribution, no AMD, no Intel), so
+    // configureLocal spawns nvidia-smi.exe directly with its native
+    // streaming flag and prepends "G|" to each raw line in onReadyRead
+    // to keep the parser uniform with the Linux shell path.
+    if (vendor == VendorNvidia) {
+        m_program = "nvidia-smi.exe";
+        m_args = queryArgs;
+        m_args << "-lms" << "1000";
+        m_prefixRawWithG = true;
+    } else {
+        // AMD / Intel on Windows aren't wired yet — leave the source
+        // inert so Backend sees Status::Pending without a broken
+        // subprocess spamming errors.
+        m_program.clear();
+        m_args.clear();
+    }
+#else
     m_program = "sh";
     m_args = {"-c", vendorStreamCmd(vendor, queryArgs)};
+#endif
     if (m_id.isEmpty())
         m_id = QString("local:%1").arg(
             vendor == VendorIntel ? "intel" : vendor == VendorAmd ? "amd" : "nvidia");
@@ -245,12 +267,17 @@ void GpuSource::onReadyRead() {
         processJsonFrames(chunk);
         return;
     }
-    // NVIDIA: line-tagged G|/P| streams.
+    // NVIDIA: line-tagged G|/P| streams. On Windows, nvidia-smi.exe runs
+    // bare without the shell wrapper that would normally prepend "G|", so
+    // we re-tag each raw CSV line in-process. Compute-apps / PID
+    // attribution is not wired on Windows for v0.21, so no P| lines flow.
     for (;;) {
         const int nl = m_buffer.indexOf('\n');
         if (nl < 0) break;
-        const QByteArray line = m_buffer.left(nl);
+        QByteArray line = m_buffer.left(nl);
         m_buffer.remove(0, nl + 1);
+        if (m_prefixRawWithG && !line.startsWith("G|") && !line.startsWith("P|"))
+            line.prepend("G|");
         processLine(line);
     }
 }

@@ -500,6 +500,12 @@ namespace {
 // Returns the vendor hex ids found: 0x10de=NVIDIA, 0x1002=AMD, 0x8086=Intel.
 QSet<QString> drmVendorIds() {
     QSet<QString> ids;
+#ifdef Q_OS_WIN
+    // /sys/class/drm is a Linux kernel surface; Windows has no equivalent
+    // path. Vendor autodetect on Windows falls back to probing for the
+    // vendor CLI (nvidia-smi.exe) in detectLocalVendors() instead.
+    return ids;
+#else
     const QDir drm("/sys/class/drm");
     const QStringList entries = drm.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString &e : entries) {
@@ -512,6 +518,7 @@ QSet<QString> drmVendorIds() {
         if (!v.isEmpty()) ids.insert(v);
     }
     return ids;
+#endif
 }
 
 bool haveCmd(const QString &program) {
@@ -538,8 +545,38 @@ GpuSource::Vendor vendorFromSlug(const QString &s) {
 }  // namespace
 
 QList<GpuSource::Vendor> Backend::detectLocalVendors() {
-    const QSet<QString> ids = drmVendorIds();
     QList<GpuSource::Vendor> out;
+#ifdef Q_OS_WIN
+    // Windows has no /sys/class/drm to walk. Probe the vendor CLI only —
+    // nvidia-smi.exe ships with the NVIDIA driver and is on PATH via
+    // C:\Windows\System32. AMD and Intel GPU monitoring on Windows need
+    // their own vendor SDKs (NVAPI/ADL/Intel GPU Profiler) rather than
+    // rocm-smi / intel_gpu_top, so for v0.21+ Windows ships with NVIDIA
+    // monitoring only; AMD/Intel sources stay Linux-only until ported.
+    if (haveCmd("nvidia-smi"))
+        out.append(GpuSource::VendorNvidia);
+    // Honour GPUWATCH_FORCE_VENDORS the same way as Linux below, so tests
+    // and dev setups can still pin a vendor list explicitly.
+    const QByteArray forcedW = qgetenv("GPUWATCH_FORCE_VENDORS");
+    if (!forcedW.isEmpty()) {
+        QList<GpuSource::Vendor> forcedOut;
+        for (const QByteArray &v : forcedW.toLower().split(',')) {
+            const QByteArray t = v.trimmed();
+            if (t == "nvidia" && !forcedOut.contains(GpuSource::VendorNvidia))
+                forcedOut.append(GpuSource::VendorNvidia);
+            // AMD/Intel entries are accepted but then no-op at stream
+            // time — the Windows configureLocal() path leaves the source
+            // inert for those vendors.
+            else if (t == "intel" && !forcedOut.contains(GpuSource::VendorIntel))
+                forcedOut.append(GpuSource::VendorIntel);
+            else if (t == "amd" && !forcedOut.contains(GpuSource::VendorAmd))
+                forcedOut.append(GpuSource::VendorAmd);
+        }
+        return forcedOut;
+    }
+    return out;
+#else
+    const QSet<QString> ids = drmVendorIds();
     // NVIDIA: PCI id 0x10de AND nvidia-smi present. Keep nvidia-smi as the
     // gatekeeper so a missing driver doesn't surface as a broken card.
     if (ids.contains("0x10de") && haveCmd("nvidia-smi"))
@@ -576,6 +613,7 @@ QList<GpuSource::Vendor> Backend::detectLocalVendors() {
         return forcedOut;
     }
     return out;
+#endif
 }
 
 Backend::Backend(QObject *parent) : QObject(parent) {

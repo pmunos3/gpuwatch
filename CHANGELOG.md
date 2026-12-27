@@ -13,6 +13,30 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.21.0 — 2026-12-27
+
+Cross-platform groundwork and a first Windows build.
+
+- Windows: a portable .zip is now attached to each release, built via
+  `windeployqt` on `windows-latest`. The NVIDIA source runs
+  `nvidia-smi.exe` directly (no POSIX shell), with raw CSV lines
+  re-tagged `G|` in-process so the parser shape stays identical to
+  the Linux build.
+- Windows ships monitoring-only for v0.21: AMD (hwmon) and Intel
+  (`intel_gpu_top`) sources, and per-PID attribution of GPU
+  memory, are left disabled on Windows and stay Linux-only for
+  now. The vendor-autodetect path on Windows probes for
+  `nvidia-smi.exe` on PATH instead of walking `/sys/class/drm`.
+- Linux installer rules (`.desktop`, `/usr/lib/systemd/user`,
+  the AMD sysfs script, the hicolor icon dir) are now guarded
+  behind `UNIX AND NOT APPLE` so a Windows build doesn't try to
+  install into non-existent XDG paths.
+
+The Windows build has not yet been smoke-tested on real hardware
+from inside this repo — the CI runner proves it links and that
+`--version` runs, and the tray UI shares the Qt Quick path that
+the Linux build already drives.
+
 ## 0.20.2 — 2026-12-27
 
 `detectLocalVendors()` still gated the AMD source on `haveCmd("rocm-smi")`,

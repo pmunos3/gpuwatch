@@ -33,20 +33,34 @@ set_tests_properties(gpuwatch_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offsc
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
+# On Windows the layout is a flat tray-portable bundle: windeployqt fills
+# in the Qt runtime next to gpuwatch.exe and the release workflow zips
+# the whole directory, so only the binary itself goes through install().
 include(GNUInstallDirs)
 install(TARGETS gpuwatch RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES share/gpuwatch.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES share/gpuwatch.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/gpuwatch)
 
-# Tray-only daemon artifacts. The systemd user unit is the preferred way to
-# start gpuwatch --quiet with the desktop session; the XDG autostart .desktop
-# is a fallback for sessions that don't run `systemctl --user`. Both call
-# `gpuwatch --quiet` (tray + alerts, no window); enable whichever one the
-# user's desktop honors.
-install(FILES share/gpuwatch.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
-install(FILES share/gpuwatch-autostart.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/gpuwatch)
-# AMD sysfs emitter: ship alongside the binary so a packaged install
-# has the script on disk too (the resource-embedded copy is the canonical
-# one at runtime; this is handy for debugging and manual invocation).
-install(PROGRAMS share/gpuwatch-amdgpu-sysfs.sh DESTINATION ${CMAKE_INSTALL_DATADIR}/gpuwatch)
+if(UNIX AND NOT APPLE)
+  install(FILES share/gpuwatch.desktop
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES share/gpuwatch.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+  # Tray-only daemon artifacts. The systemd user unit is the preferred way
+  # to start gpuwatch --quiet with the desktop session; the XDG autostart
+  # .desktop is a fallback for sessions that don't run `systemctl --user`.
+  # Both call `gpuwatch --quiet` (tray + alerts, no window); enable
+  # whichever one the user's desktop honors. These have no analogue on
+  # Windows — the Windows build relies on QSystemTrayIcon alone for v0.21
+  # (startup-on-login is a v0.22 item).
+  install(FILES share/gpuwatch.service
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
+  install(FILES share/gpuwatch-autostart.desktop
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/gpuwatch)
+  # AMD sysfs emitter: ship alongside the binary so a packaged install has
+  # the script on disk too (the resource-embedded copy is the canonical one
+  # at runtime; this is handy for debugging and manual invocation). The
+  # Linux-only amdgpu kernel surface has no Windows counterpart.
+  install(PROGRAMS share/gpuwatch-amdgpu-sysfs.sh
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/gpuwatch)
+endif()

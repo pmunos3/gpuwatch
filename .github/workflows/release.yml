@@ -1,10 +1,14 @@
 name: Release
 
-# Fires when a `v*` tag is pushed. Builds a single self-contained AppImage
-# that runs on any reasonably modern glibc-based Linux distro, and attaches
-# it to the GitHub Release the tag already created (manually or via
-# `gh release create`). nvidia-smi is NOT bundled — it ships with the
-# NVIDIA driver and users already have it if they can use the app.
+# Fires when a `v*` tag is pushed. Produces two assets and attaches both
+# to the GitHub Release the tag already created (manually or via
+# `gh release create`):
+#   - Linux: a self-contained AppImage that runs on any reasonably modern
+#     glibc-based distro.
+#   - Windows: a portable .zip built with windeployqt — the user extracts
+#     it and runs gpuwatch.exe. No installer, no code-signing.
+# nvidia-smi is NOT bundled on either platform; it ships with the NVIDIA
+# driver and users already have it if they can use the app.
 
 on:
   push:
@@ -13,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to attach the AppImage to (e.g. v0.12.0)'
+        description: 'Existing tag to attach the assets to (e.g. v0.21.0)'
         required: true
 
 permissions:
@@ -122,3 +126,75 @@ jobs:
           # same name, so re-running this workflow on the same tag just
           # refreshes the AppImage without manual cleanup.
           gh release upload "$TAG" gpuwatch-*-x86_64.AppImage --clobber
+
+  windows:
+    name: Build Windows portable .zip
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Qt 6 (MSVC x64)
+        # jurplel/install-qt-action is the standard way to get an official
+        # Qt binary distribution onto a GitHub runner. Pin the minor
+        # version to a release that ships Quick + QuickControls2 + the
+        # Qt.labs.platform module gpuwatch depends on.
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2019_64'
+          modules: 'qt5compat'
+
+      - name: Configure and build
+        shell: cmd
+        # vcvars64.bat puts cl.exe + the MSVC linker on PATH so CMake
+        # picks up the Visual Studio generator.
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_PREFIX_PATH=%QT_ROOT_DIR%
+          cmake --build build --parallel
+
+      - name: Stage portable bundle
+        shell: pwsh
+        # Collect gpuwatch.exe into a dist\ dir and let windeployqt pull
+        # in every Qt DLL, plugin, and QML module it depends on. The
+        # result is the directory the user drops into Program Files or
+        # wherever they like, then runs gpuwatch.exe.
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          $bundleName = "gpuwatch-$tag-windows-x64"
+          $dist = "dist\$bundleName"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "build\gpuwatch.exe" $dist
+          Copy-Item "LICENSE" "$dist\LICENSE.txt"
+          Copy-Item "CHANGELOG.md" "$dist\CHANGELOG.txt"
+          Copy-Item "README.md" "$dist\README.txt"
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" `
+            --qmldir src --release --compiler-runtime `
+            "$dist\gpuwatch.exe"
+          Compress-Archive -Path "$dist\*" `
+            -DestinationPath "$bundleName.zip" -Force
+          Write-Host "Bundle:"
+          Get-ChildItem $dist | Select-Object Name, Length
+
+      - name: Smoke-test the exe
+        shell: pwsh
+        # Prove the exe starts and its --version flag works without a
+        # display. offscreen platform plugin is bundled by windeployqt.
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          & "dist\gpuwatch-$tag-windows-x64\gpuwatch.exe" --version
+
+      - name: Attach to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          gh release upload $tag "gpuwatch-$tag-windows-x64.zip" --clobber
