@@ -13,6 +13,15 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.20.1 — 2026-12-27
+
+`gpuwatch --version` and the About dialog now report the correct
+version. v0.20.0 shipped with a stale `0.19.9` constant on the
+early `setApplicationVersion` call used by Qt's `--version` option
+(the later `app.setApplicationVersion` on line 216 was bumped, but
+the parser reads the earlier value). Behaviour is otherwise
+identical to v0.20.0; no fleet-visible regression.
+
 ## 0.20.0 — 2026-12-27
 
 AMD cards that have no ROCm now show up alongside the ROCm-capable
