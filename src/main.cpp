@@ -1,6 +1,8 @@
 // gpuwatch — a live nvidia-smi window, refreshing once a second.
 
 #include <QCommandLineParser>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 
 #include "prometheus.h"
@@ -147,6 +149,18 @@ int runOneshot(bool asJson) {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    // --version / -v short-circuit BEFORE any Qt setup. On Windows,
+    // gpuwatch.exe is a GUI-subsystem binary; QCommandLineParser::process()
+    // before QGuiApplication exists doesn't reliably exit() on the GUI
+    // subsystem, which left the CI smoke-test hanging. A bare write +
+    // return is bulletproof across every platform.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
+            std::printf("gpuwatch 0.21.0\n");
+            std::fflush(stdout);
+            return 0;
+        }
+    }
     // Parse command line before creating QGuiApplication, so --oneshot / --json
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QApplication.
