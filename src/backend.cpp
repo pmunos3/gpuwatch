@@ -1692,9 +1692,12 @@ QVariantList Backend::hosts() const {
 QList<GpuSource::Vendor> Backend::probeSshVendors(const QString &alias) {
     // One SSH call reads the host's /sys/class/drm vendor ids and tests
     // for each vendor's CLI on PATH. Case statement mirrors
-    // detectLocalVendors(): 0x10de+nvidia-smi, 0x8086+intel_gpu_top,
-    // 0x1002+rocm-smi. Returns a sorted, de-duplicated comma-separated
-    // list that this side parses back into the Vendor enum.
+    // detectLocalVendors(): 0x10de+nvidia-smi, 0x8086+intel_gpu_top, and
+    // 0x1002 with NO CLI gate — v0.20.2 moved the AMD source to a
+    // two-track emitter (rocm-smi when present, sysfs/hwmon/DRM
+    // otherwise), so a non-ROCm amdgpu card is still a valid AMD
+    // source. The local path was fixed in v0.20.2; this remote path
+    // was missed until v0.21.1.
     //
     // Shell is kept POSIX so the probe survives on hosts whose default
     // login shell isn't bash (busybox, dash, zsh). `set -e` is deliberately
@@ -1708,7 +1711,7 @@ QList<GpuSource::Vendor> Backend::probeSshVendors(const QString &alias) {
         "  case \"$r\" in "
         "    0x10de) command -v nvidia-smi >/dev/null 2>&1 && v=\"$v nvidia\" ;; "
         "    0x8086) command -v intel_gpu_top >/dev/null 2>&1 && v=\"$v intel\" ;; "
-        "    0x1002) command -v rocm-smi >/dev/null 2>&1 && v=\"$v amd\" ;; "
+        "    0x1002) v=\"$v amd\" ;; "
         "  esac; "
         "done; "
         "echo \"$v\" | tr ' ' '\\n' | sort -u | grep -v '^$' | tr '\\n' ','";

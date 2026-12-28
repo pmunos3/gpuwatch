@@ -13,6 +13,24 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.21.1 — 2026-12-27
+
+`probeSshVendors()` still required `rocm-smi` on the remote host
+for an AMD card to be detected over SSH — the local-side rocm-smi
+gate was dropped back in v0.20.2 but the remote probe was missed.
+Nodes that monitor a remote with an amdgpu card but no ROCm (b550
+being the canonical case: RX 550 LP driven by amdgpu kernel driver,
+no ROCm userspace installed) persisted `"vendors": ["nvidia"]` to
+their hosts cache at first add, and the cache wins over re-probing
+on subsequent launches. Dropping the `rocm-smi` gate matches the
+local path and lets a fresh host-add see AMD.
+
+**Nodes with existing stale vendor caches need a one-time edit to
+`~/.config/gpuwatch/config.json` to add `"amd"` to the host's
+`vendors` array**, OR the host can be removed and re-added from
+the Hosts dialog. The code change alone does not retroactively
+un-cache.
+
 ## 0.21.0 — 2026-12-27
 
 Cross-platform groundwork and a first Windows build.
