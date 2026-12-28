@@ -185,6 +185,16 @@ the NVIDIA driver.
 
 ![Keyboard shortcuts overlay](docs/help.png)
 
+### Known glitch (tracked in [#3](https://github.com/pmunos3/gpuwatch/issues/3))
+
+While polling is active, scrolling the GPU list past the viewport
+bottom can snap back to the top, and the Name / Color text fields in
+the per-GPU alert-threshold section can glitch while being typed.
+**Workaround:** press `Space` to pause polling, scroll or edit, then
+`Space` again to resume. A proper fix (migrating `backend.gpus` to a
+`QAbstractListModel` with per-row `dataChanged` signals) is on the
+backlog.
+
 ## Tray
 
 The tray indicator uses `Qt.labs.platform SystemTrayIcon`, which rides
