@@ -186,6 +186,27 @@ ApplicationWindow {
                     policy: ScrollBar.AsNeeded
                     active: true
                 }
+                // v0.21.3: `backend.gpus` is a QVariantList re-emitted on
+                // every 1 Hz poll. ListView re-materialises its delegates
+                // and resets `contentY` to 0 each time, which made the
+                // user scroll down only to be snapped back to the top.
+                // Enabling delegate reuse keeps instances across model
+                // updates, and we also save/restore contentY defensively
+                // in case reuse misses a frame.
+                reuseItems: true
+                property real _savedY: 0
+                Connections {
+                    target: backend
+                    function onGpusChanged() {
+                        gpuList._savedY = gpuList.contentY
+                    }
+                }
+                onContentHeightChanged: {
+                    if (_savedY > 0 && contentHeight > height) {
+                        const maxY = Math.max(0, contentHeight - height)
+                        contentY = Math.min(_savedY, maxY)
+                    }
+                }
 
                 // Group rows by host so cards from the same machine sit
                 // together under one header. A single-host install still
@@ -1077,17 +1098,29 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Label { text: qsTr("Name");  Layout.preferredWidth: 46; color: win.subtleFg }
                         TextField {
+                            id: nameField
                             objectName: "displayName_" + modelData.index
-                            text: backend.gpuDisplayName(modelData.uuid)
                             placeholderText: modelData.name
+                            // v0.21.3: break the text binding while this
+                            // field has focus so a backend.gpusChanged
+                            // (1 Hz under alert thresholds) can't clobber
+                            // what the user is typing mid-edit.
+                            Binding on text {
+                                value: backend.gpuDisplayName(modelData.uuid)
+                                when: !nameField.activeFocus
+                            }
                             onEditingFinished: backend.setGpuDisplayName(modelData.uuid, text)
                             Layout.preferredWidth: 220
                         }
                         Label { text: qsTr("Color"); Layout.preferredWidth: 42; color: win.subtleFg }
                         TextField {
+                            id: colorField
                             objectName: "displayColor_" + modelData.index
-                            text: backend.gpuColor(modelData.uuid)
                             placeholderText: "#4a90e2"
+                            Binding on text {
+                                value: backend.gpuColor(modelData.uuid)
+                                when: !colorField.activeFocus
+                            }
                             onEditingFinished: backend.setGpuColor(modelData.uuid, text)
                             Layout.preferredWidth: 100
                         }

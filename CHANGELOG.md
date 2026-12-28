@@ -13,6 +13,24 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.21.3 — 2026-12-27
+
+Two polling-related UI glitches that showed up immediately after v0.21.2
+went out on b550:
+
+- **Scroll position no longer resets on every poll.** `backend.gpus` is
+  a `QVariantList` re-emitted whole on every 1 Hz sample, which caused
+  `ListView` to tear its delegates down and snap `contentY` back to 0
+  whenever the user scrolled down. Enabled delegate reuse
+  (`reuseItems: true`) and added a defensive save/restore of
+  `contentY` keyed off `backend.gpusChanged`.
+- **Name/Color fields no longer jump mid-edit.** The TextFields in
+  the per-card alert-threshold section bound their `text` directly to
+  `backend.gpuDisplayName(uuid)` / `backend.gpuColor(uuid)`, so every
+  poll re-evaluated the binding and overwrote the user's in-flight
+  typing. Replaced with `Binding on text { when: !field.activeFocus }`
+  so the binding only drives the field while it is unfocused.
+
 ## 0.21.2 — 2026-12-27
 
 Three AMD-sysfs-path polish fixes surfaced after live use on b550
