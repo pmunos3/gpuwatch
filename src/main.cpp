@@ -14,8 +14,8 @@
 // and QApplication crashed in libnvidia-eglcore on b550's multi-GPU
 // Wayland setup (SEGV during EGL init). Kept QGuiApplication and queued
 // a safer path (software OpenGL attribute, or switch to QSystemTrayIcon)
-// as #17 in the backlog. The "No native Menu implementation available"
-// warning still appears in the logs.
+// as GH issue #2 (legacy backlog #17). The "No native Menu implementation
+// available" warning still appears in the logs.
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonArray>
