@@ -128,8 +128,17 @@ emit_metrics() {
         [ -r "$cardpath/mem_info_vram_used"  ] && vramUsed=$(cat "$cardpath/mem_info_vram_used")
         [ -r "$cardpath/gpu_busy_percent"    ] && gpuBusy=$(cat "$cardpath/gpu_busy_percent")
 
+        # amdgpu `unique_id` is datacenter-only (MI100+, Instinct). Consumer
+        # cards (Polaris, Navi, RDNA, RX series) don't have it. Fall back
+        # to the PCI address so the UUID stays stable across reboots and
+        # is honest about what identifies the card, instead of leaving an
+        # empty string that the GpuSource layer would paper over with a
+        # synthetic `amd-<sourceId>-<index>`.
         uniqueId=""
         [ -r "$cardpath/unique_id" ] && uniqueId=$(cat "$cardpath/unique_id" 2>/dev/null)
+        if [ -z "$uniqueId" ] && [ -n "$pci" ]; then
+            uniqueId="GPU-pci-$pci"
+        fi
 
         # Walk /sys/class/drm/renderD*/device looking for the symlink that
         # resolves to the same device path; that's the card's render node.
@@ -159,11 +168,31 @@ emit_metrics() {
     printf ']}}\n'
 }
 
+# Convert a kernel drm-* fdinfo size string ("520 KiB", "2 MiB", "1 GiB",
+# a bare byte count) to a KiB integer. Returns empty on parse failure.
+fdinfo_kib() {
+    awk 'BEGIN{n=0}
+         {
+             v=$1; u=$2
+             if (v !~ /^[0-9.]+$/) exit
+             if      (u == "KiB") k = v
+             else if (u == "MiB") k = v * 1024
+             else if (u == "GiB") k = v * 1024 * 1024
+             else if (u == "TiB") k = v * 1024 * 1024 * 1024
+             else if (u == "")    k = v / 1024
+             else exit
+             printf "%d", k
+         }' <<< "$1"
+}
+
 # Emit one process-list frame. Builds a renderDN → cardIndex map from
-# sysfs, then walks /proc/*/fd/* for links into /dev/dri/renderD* and
-# attributes each hit to its card. Non-amdgpu render nodes (e.g. an
-# NVIDIA Prime-render-offload node) are skipped by the vendor filter
-# on the map; a client holding only such a node will not appear.
+# sysfs, then walks /proc/*/fd/* for links into /dev/dri/renderD*,
+# attributes each FD to its card, and reads VRAM usage from the
+# corresponding fdinfo (drm-total-vram). Multiple FDs for the same
+# drm-client-id share one GPU context, so the walker sums VRAM per
+# (pid, client-id) once and then totals per pid for the frame.
+# Non-amdgpu render nodes (e.g. NVIDIA Prime-offload) are skipped by
+# the vendor filter.
 emit_pids() {
     printf '{"gpuwatch_amdgpu_sysfs_pids":{"pids":['
     first=1
@@ -185,11 +214,13 @@ emit_pids() {
         done
     done
 
-    # Dedupe on (pid,renderNode): one process holds one FD per EGL
-    # surface and compositor swapchain, so the raw /proc walk will
-    # list each Hyprland/Xwayland/electron several times. Tracking the
-    # seen pairs in a space-separated string keeps POSIX-portable.
-    seen=" "
+    # Two passes: first accumulate per (pid, renderNode, client-id) VRAM
+    # into a flat list; then emit one JSON object per (pid, renderNode)
+    # with summed VRAM over its unique client-ids.
+    seen_pair=" "   # dedupe: pid:renderNode
+    seen_ctx=" "    # dedupe: pid:renderNode:client-id
+    # Lines: "pid cidx rname vram_kib comm"
+    acc=""
     for fd in /proc/*/fd/*; do
         tgt=$(readlink "$fd" 2>/dev/null) || continue
         case "$tgt" in
@@ -208,16 +239,35 @@ emit_pids() {
         done
         [ -n "$cidx" ] || continue
         pid=$(echo "$fd" | awk -F/ '{print $3}')
+        fdnum=$(basename "$fd")
+        fi_path="/proc/$pid/fdinfo/$fdnum"
+        [ -r "$fi_path" ] || continue
+        cid=$(awk -F':[ \t]+' '$1=="drm-client-id"{print $2; exit}' "$fi_path" 2>/dev/null)
+        [ -n "$cid" ] || cid="fd${fdnum}"
+        ctxkey=" ${pid}:${rname}:${cid} "
+        case "$seen_ctx" in *"$ctxkey"*) continue;; esac
+        seen_ctx="${seen_ctx}${pid}:${rname}:${cid} "
+        vram_line=$(awk -F':[ \t]+' '$1=="drm-total-vram"{print $2; exit}' "$fi_path" 2>/dev/null)
+        vram_kib=""
+        [ -n "$vram_line" ] && vram_kib=$(fdinfo_kib "$vram_line")
+        acc="${acc}${pid} ${cidx} ${rname} ${vram_kib:-0}"$'\n'
+    done 2>/dev/null
+
+    # Sum per (pid, renderNode) across unique client-ids.
+    while IFS=' ' read -r pid cidx rname vk; do
+        [ -n "$pid" ] || continue
         key=" ${pid}:${rname} "
-        case "$seen" in *"$key"*) continue;; esac
-        seen="${seen}${pid}:${rname} "
+        case "$seen_pair" in *"$key"*) continue;; esac
+        seen_pair="${seen_pair}${pid}:${rname} "
+        total_kib=$(echo "$acc" | awk -v p="$pid" -v r="$rname" '
+            $1==p && $3==r { s += $4 } END { print s+0 }')
         pname=""
         [ -r "/proc/$pid/comm" ] && pname=$(cat "/proc/$pid/comm" 2>/dev/null)
         [ "$first" = "1" ] || printf ','
         first=0
-        printf '{"pid":%s,"name":"%s","cardIndex":%s,"renderNode":"%s"}' \
-            "$pid" "$(json_str "$pname")" "$cidx" "$rname"
-    done 2>/dev/null
+        printf '{"pid":%s,"name":"%s","cardIndex":%s,"renderNode":"%s","vramKiB":%s}' \
+            "$pid" "$(json_str "$pname")" "$cidx" "$rname" "${total_kib:-0}"
+    done <<< "$acc"
     printf ']}}\n'
 }
 

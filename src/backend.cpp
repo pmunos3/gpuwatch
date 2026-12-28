@@ -398,9 +398,19 @@ QVariantList Backend::parseAmdSysfsPids(const QByteArray &frameJson) {
         QString name = p.value("name").toString();
         if (name.isEmpty()) name = QStringLiteral("(unknown)");
         row["name"] = name;
-        // sysfs can't attribute VRAM to an individual PID. Report N/A
-        // rather than a zero that would look like a real "0 MiB" reading.
-        row["memoryUsed"] = QStringLiteral("[N/A]");
+        // v0.21.2: the emitter reads drm-total-vram from
+        // /proc/<pid>/fdinfo/<fd>, deduped per drm-client-id. 0 KiB is
+        // a legitimate reading (compositors holding only GTT buffers),
+        // so only fall back to N/A when the key is missing entirely.
+        if (p.contains("vramKiB")) {
+            const qint64 kib = static_cast<qint64>(p.value("vramKiB").toDouble());
+            if (kib >= 1024)
+                row["memoryUsed"] = QString("%1 MiB").arg(kib / 1024);
+            else
+                row["memoryUsed"] = QString("%1 KiB").arg(kib);
+        } else {
+            row["memoryUsed"] = QStringLiteral("[N/A]");
+        }
         row["cardIndex"] = p.value("cardIndex").toInt();
         row["uuid"] = QString();
         rows.append(row);

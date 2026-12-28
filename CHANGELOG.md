@@ -13,6 +13,29 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.21.2 — 2026-12-27
+
+Three AMD-sysfs-path polish fixes surfaced after live use on b550
+(RX 550 LP alongside three NVIDIA 3060s):
+
+- **Per-process VRAM.** The sysfs emitter now reads `drm-total-vram`
+  from `/proc/<pid>/fdinfo/<fd>` for each `/dev/dri/renderD*` FD,
+  deduped per `drm-client-id` so one process holding several FDs
+  against the same GPU context is counted once. Previously the UI
+  showed `[N/A]` for AMD processes because the emitter had no
+  per-pid memory source.
+- **Stable UUID for consumer AMD cards.** `/sys/class/drm/card*/
+  device/unique_id` is datacenter-only (MI100+, Instinct). On
+  Polaris/Navi/RDNA the emitter now falls back to `GPU-pci-<pci>`
+  so the UUID is deterministic across reboots and honest about
+  what identifies the card, rather than relying on the GpuSource
+  layer to paper over an empty value with a synthetic
+  `amd-<sourceId>-<index>`.
+- **Visible main-list scrollbar.** `ListView` gained a vertical
+  `ScrollBar.AsNeeded` with a reserved 10px right margin so a last
+  GPU's expanded process list can be scrolled to on any pointer
+  without hunting for an invisible flickable region.
+
 ## 0.21.1 — 2026-12-27
 
 `probeSshVendors()` still required `rocm-smi` on the remote host

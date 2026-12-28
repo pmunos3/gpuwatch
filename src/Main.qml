@@ -178,6 +178,14 @@ ApplicationWindow {
                 clip: true
                 spacing: 10
                 boundsBehavior: Flickable.StopAtBounds
+                // v0.21.2: visible scrollbar + reserved right-margin so an
+                // expanded last-GPU process list can always be reached
+                // without hunting for a wheel scroll affordance.
+                rightMargin: 10
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                    active: true
+                }
 
                 // Group rows by host so cards from the same machine sit
                 // together under one header. A single-host install still
