@@ -13,6 +13,33 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.22.1 — 2026-12-30
+
+Near-real-time dashboard. Same routes as v0.22.0, same server port —
+only the client-side rendering changed:
+
+- **Bars now actually animate.** Each card's DOM is built once per
+  GPU (keyed by UUID) and every tick only writes new textContent and
+  bar `style.width` into the existing elements. The old code swapped
+  `innerHTML` wholesale on every poll, which destroyed the elements
+  CSS transitions were anchored to, so bars jump-cut instead of
+  gliding. Fill width transitions at `280ms linear` so motion
+  arrives just before the next poll.
+- **Poll cadence 300 ms**, faster than the backend's 1 Hz data
+  cadence, so each new sample reaches the browser within ~300 ms of
+  being produced.
+- **String-field fallback.** Numeric `tempC` / `utilGpuPct` /
+  `fanPct` / `powerW` come out of the backend as 0 on some vendor
+  paths; the client now parses the pre-formatted `temperature`,
+  `utilGpu`, `fan`, `power` strings so bars reflect real values.
+- **Process list diffs by PID.** A process that stays gets a text
+  update, a new one is appended, a vanished one is removed. No DOM
+  churn per tick.
+- **Status dot** by the clock: green while the stream is live, amber
+  if no good fetch for 800 ms (stale), red on hard error. So you can
+  tell at a glance whether the client is still polling even when
+  every GPU is idle and the bars aren't moving.
+
 ## 0.22.0 — 2026-12-30
 
 New read-only web dashboard, served by the same off-by-default
