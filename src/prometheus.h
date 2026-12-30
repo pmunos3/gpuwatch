@@ -6,6 +6,7 @@
 #include <QTcpServer>
 
 class Backend;
+class QTcpSocket;
 
 // Minimal Prometheus-scrape endpoint. Listens on <listen>:<port> (default
 // 127.0.0.1:9877) and answers GET /metrics with a text/plain body in the
@@ -56,6 +57,12 @@ private slots:
     void onNewConnection();
 
 private:
+    // Build and send the HTTP reply for one fully-received request header
+    // block. Called from the per-socket readyRead slot once "\r\n\r\n"
+    // has arrived; everything here is non-blocking so browser polling at
+    // 300 ms cannot livelock the Qt event loop.
+    void processRequest(QTcpSocket *sock, const QByteArray &headerBlock);
+
     Backend *m_backend;
     QTcpServer m_server;
     QString m_listen;

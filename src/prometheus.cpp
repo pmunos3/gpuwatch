@@ -4,8 +4,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QTcpSocket>
 #include <QTextStream>
+#include <QTimer>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
@@ -73,95 +75,121 @@ bool PrometheusServer::start(const QString &listen, quint16 port) {
 }
 
 void PrometheusServer::onNewConnection() {
+    // Fully non-blocking accept path. Browser polling at 300 ms (with up
+    // to 6 concurrent fetches per origin) used to stall this slot inside
+    // waitForReadyRead(250), starving the GPU-poll timer and pushing the
+    // process to ~90% CPU until systemd killed it. Each socket now
+    // accumulates its request through the readyRead signal, with a short
+    // watchdog to drop clients that never finish sending headers.
     while (auto *sock = m_server.nextPendingConnection()) {
-        // Wait briefly for the request headers. HTTP clients are expected
-        // to send the request immediately; a 250 ms cap keeps a slow or
-        // misbehaving client from pinning a socket forever.
-        if (!sock->waitForReadyRead(250)) {
-            sock->disconnectFromHost();
-            sock->deleteLater();
-            continue;
-        }
-        const QByteArray requestLine = sock->readLine();
-        // Parse request headers so bearer-token auth works. Loop until
-        // the empty-line terminator; waitForReadyRead covers the case
-        // where a client sends headers in two packets. The body (if
-        // any) is drained after the header loop.
-        QByteArray authHeader;
-        while (true) {
-            if (!sock->canReadLine() && !sock->waitForReadyRead(10))
-                break;
-            const QByteArray line = sock->readLine().trimmed();
-            if (line.isEmpty()) break;
-            if (line.toLower().startsWith("authorization:"))
-                authHeader = line.mid(14).trimmed();
-        }
-        // Drain any body so close doesn't hang.
-        while (sock->bytesAvailable() > 0 || sock->waitForReadyRead(10))
-            sock->readAll();
+        sock->setProperty("gpuwatchBuf", QByteArray());
+        connect(sock, &QTcpSocket::disconnected,
+                sock, &QObject::deleteLater);
 
-        const QList<QByteArray> parts = requestLine.simplified().split(' ');
-        const QByteArray method = parts.value(0);
-        const QByteArray path = parts.value(1);
+        // Watchdog: a well-formed GET fits in one TCP segment, so 2 s is
+        // plenty. Abort rather than disconnectFromHost so a stuck TLS
+        // probe or truncated header doesn't linger in CLOSE_WAIT.
+        QPointer<QTcpSocket> guard(sock);
+        QTimer::singleShot(2000, sock, [guard]() {
+            if (guard && guard->state() != QAbstractSocket::UnconnectedState)
+                guard->abort();
+        });
 
-        QByteArray body;
-        QByteArray status = "200 OK";
-        QByteArray contentType = "text/plain; version=0.0.4; charset=utf-8";
-        QByteArray extraHeaders;
-
-        // #13 — bearer-token auth. When Backend holds a non-empty
-        // token, every request must present `Authorization: Bearer
-        // <token>` or get a 401. /healthz is gated too so a reachable
-        // server never confirms "yes I exist" without the right key.
-        const QByteArray expected = m_backend ? m_backend->prometheusToken().toUtf8() : QByteArray();
-        const bool requireAuth = !expected.isEmpty();
-        bool authenticated = true;
-        if (requireAuth) {
-            authenticated = false;
-            if (authHeader.toLower().startsWith("bearer ")) {
-                const QByteArray given = authHeader.mid(7).trimmed();
-                authenticated = (given == expected);
+        connect(sock, &QTcpSocket::readyRead, this, [this, sock]() {
+            // Guard against re-entry: once we've written the response and
+            // called disconnectFromHost(), Qt can still deliver one more
+            // readyRead for bytes already in the kernel buffer. Doing the
+            // work twice on a half-closed socket crashed the process.
+            if (sock->property("gpuwatchDone").toBool()) {
+                sock->readAll();  // drain so Qt stops re-firing
+                return;
             }
-        }
-
-        if (requireAuth && !authenticated) {
-            status = "401 Unauthorized";
-            body = "unauthorized\n";
-            extraHeaders.append("WWW-Authenticate: Bearer realm=\"gpuwatch\"\r\n");
-        } else if (method != "GET") {
-            status = "405 Method Not Allowed";
-            body = "method not allowed\n";
-        } else if (path == "/metrics") {
-            body = renderMetrics();
-        } else if (path == "/") {
-            body = renderIndexHtml();
-            contentType = "text/html; charset=utf-8";
-        } else if (path == "/data" || path == "/data.json") {
-            body = renderDataJson();
-            contentType = "application/json; charset=utf-8";
-        } else if (path == "/healthz") {
-            body = "gpuwatch prometheus exporter\n";
-        } else {
-            status = "404 Not Found";
-            body = "not found\n";
-        }
-
-        QByteArray response;
-        response.append("HTTP/1.1 ");
-        response.append(status);
-        response.append("\r\n");
-        response.append("Content-Type: ").append(contentType).append("\r\n");
-        response.append("Content-Length: ")
-                .append(QByteArray::number(body.size())).append("\r\n");
-        response.append(extraHeaders);
-        response.append("Connection: close\r\n\r\n");
-        response.append(body);
-
-        sock->write(response);
-        sock->flush();
-        sock->disconnectFromHost();
-        connect(sock, &QTcpSocket::disconnected, sock, &QTcpSocket::deleteLater);
+            QByteArray buf = sock->property("gpuwatchBuf").toByteArray();
+            buf.append(sock->readAll());
+            // Cap unterminated header growth so a chatty client can't
+            // pin unbounded memory. 16 KiB is far above any real GET.
+            if (buf.size() > 16384) {
+                sock->abort();
+                return;
+            }
+            const int end = buf.indexOf("\r\n\r\n");
+            if (end < 0) {
+                sock->setProperty("gpuwatchBuf", buf);
+                return;
+            }
+            sock->setProperty("gpuwatchDone", true);
+            processRequest(sock, buf.left(end));
+        });
     }
+}
+
+void PrometheusServer::processRequest(QTcpSocket *sock,
+                                      const QByteArray &headerBlock) {
+    const QList<QByteArray> lines = headerBlock.split('\n');
+    const QByteArray requestLine = lines.value(0);
+    QByteArray authHeader;
+    for (int i = 1; i < lines.size(); ++i) {
+        const QByteArray line = lines.at(i).trimmed();
+        if (line.isEmpty()) continue;
+        if (line.toLower().startsWith("authorization:"))
+            authHeader = line.mid(14).trimmed();
+    }
+
+    const QList<QByteArray> parts = requestLine.simplified().split(' ');
+    const QByteArray method = parts.value(0);
+    const QByteArray path = parts.value(1);
+
+    QByteArray body;
+    QByteArray status = "200 OK";
+    QByteArray contentType = "text/plain; version=0.0.4; charset=utf-8";
+    QByteArray extraHeaders;
+
+    const QByteArray expected = m_backend ? m_backend->prometheusToken().toUtf8() : QByteArray();
+    const bool requireAuth = !expected.isEmpty();
+    bool authenticated = true;
+    if (requireAuth) {
+        authenticated = false;
+        if (authHeader.toLower().startsWith("bearer ")) {
+            const QByteArray given = authHeader.mid(7).trimmed();
+            authenticated = (given == expected);
+        }
+    }
+
+    if (requireAuth && !authenticated) {
+        status = "401 Unauthorized";
+        body = "unauthorized\n";
+        extraHeaders.append("WWW-Authenticate: Bearer realm=\"gpuwatch\"\r\n");
+    } else if (method != "GET") {
+        status = "405 Method Not Allowed";
+        body = "method not allowed\n";
+    } else if (path == "/metrics") {
+        body = renderMetrics();
+    } else if (path == "/") {
+        body = renderIndexHtml();
+        contentType = "text/html; charset=utf-8";
+    } else if (path == "/data" || path == "/data.json") {
+        body = renderDataJson();
+        contentType = "application/json; charset=utf-8";
+    } else if (path == "/healthz") {
+        body = "gpuwatch prometheus exporter\n";
+    } else {
+        status = "404 Not Found";
+        body = "not found\n";
+    }
+
+    QByteArray response;
+    response.append("HTTP/1.1 ");
+    response.append(status);
+    response.append("\r\n");
+    response.append("Content-Type: ").append(contentType).append("\r\n");
+    response.append("Content-Length: ")
+            .append(QByteArray::number(body.size())).append("\r\n");
+    response.append(extraHeaders);
+    response.append("Connection: close\r\n\r\n");
+    response.append(body);
+
+    sock->write(response);
+    sock->disconnectFromHost();
 }
 
 QByteArray PrometheusServer::renderMetrics() const {

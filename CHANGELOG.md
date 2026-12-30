@@ -13,6 +13,27 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.22.2 — 2026-12-30
+
+Dashboard stability fix. The v0.22.0/0.22.1 Prometheus server handled
+each incoming request synchronously inside the `newConnection` slot,
+calling `QTcpSocket::waitForReadyRead()` with a 250 ms timeout. With
+a browser polling `/data` every 300 ms (and up to six concurrent
+fetches per origin), those blocking waits stacked on the GUI thread —
+starving the 1 Hz GPU-poll timer, pushing CPU to ~90%, and causing
+systemd to kill the user service with `SIGTERM` after it ran away.
+Browser tabs saw `ERR_CONNECTION_REFUSED` as a result.
+
+- **Non-blocking request handling.** Each socket now accumulates its
+  request through the `readyRead` signal. Response is sent only once
+  `\r\n\r\n` has arrived; a 2 s `QTimer::singleShot` watchdog aborts
+  any client that never finishes sending headers, and the header
+  buffer is capped at 16 KiB.
+- **No behaviour change.** Same routes (`/`, `/data`, `/metrics`,
+  `/healthz`), same bearer-token auth, same 300 ms client cadence.
+  Under live browser polling the service now idles at a few percent
+  CPU instead of pinning a core.
+
 ## 0.22.1 — 2026-12-30
 
 Near-real-time dashboard. Same routes as v0.22.0, same server port —
