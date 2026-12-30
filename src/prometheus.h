@@ -40,6 +40,18 @@ public:
     // suite can exercise it without standing up a TCP listener.
     QByteArray renderMetrics() const;
 
+    // v0.22.0 — single-page HTML dashboard served at /. Self-contained
+    // (no CDN, no external fonts), polls /data every 1s via fetch, draws
+    // one card per GPU with bars for GPU util, mem, temp, fan, power.
+    // Intended as a read-only mirror of the Qt window for a phone,
+    // tablet, or any machine on the tailnet; the Qt tray app stays
+    // authoritative and the only path to edit thresholds or colors.
+    QByteArray renderIndexHtml() const;
+
+    // JSON mirror of Backend::gpus() for the dashboard to poll. Kept
+    // separate from /metrics so Prometheus's scrape stays unchanged.
+    QByteArray renderDataJson() const;
+
 private slots:
     void onNewConnection();
 

@@ -256,12 +256,25 @@ gpuwatch --quiet --log ~/gpuwatch.csv
 gpuwatch --quiet --log ~/gpuwatch.jsonl
 ```
 
-## Prometheus / Grafana
+## Web dashboard, Prometheus, and Grafana
 
-gpuwatch can expose a `/metrics` endpoint for Prometheus,
-VictoriaMetrics, or anything that speaks the Prometheus text
-exposition format. The exporter is off by default — turn it on with
-`--prometheus-port`:
+The same off-by-default HTTP endpoint serves three paths from one
+port, so there's one flag to set and one token to guard:
+
+| Path | Returns | Use it for |
+|------|---------|------------|
+| `/`       | HTML dashboard (self-contained, JS polls `/data` every 1 s) | Watching GPUs from a phone, tablet, or any tailnet machine |
+| `/data`   | JSON mirror of the current rows (same fields the Qt window shows) | Scripts, third-party front-ends, your own glue |
+| `/metrics`| Prometheus text exposition | Prometheus / VictoriaMetrics scrape |
+| `/healthz`| `gpuwatch prometheus exporter\n` | Container health checks |
+
+The dashboard is read-only — thresholds, colours, pause, history,
+and the tray all stay in the Qt window, which remains authoritative.
+Point your phone at `http://<host>:<port>/` and you get the same
+per-GPU cards with GPU/mem/temp/fan/power bars and the running
+process list, updating once a second.
+
+Turn the exporter on with `--prometheus-port`:
 
 ```sh
 gpuwatch --quiet --prometheus-port 9877

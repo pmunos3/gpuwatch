@@ -1,8 +1,12 @@
 #include "prometheus.h"
 
 #include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTcpSocket>
 #include <QTextStream>
+#include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtGlobal>
@@ -129,7 +133,13 @@ void PrometheusServer::onNewConnection() {
             body = "method not allowed\n";
         } else if (path == "/metrics") {
             body = renderMetrics();
-        } else if (path == "/" || path == "/healthz") {
+        } else if (path == "/") {
+            body = renderIndexHtml();
+            contentType = "text/html; charset=utf-8";
+        } else if (path == "/data" || path == "/data.json") {
+            body = renderDataJson();
+            contentType = "application/json; charset=utf-8";
+        } else if (path == "/healthz") {
             body = "gpuwatch prometheus exporter\n";
         } else {
             status = "404 Not Found";
@@ -241,3 +251,5 @@ QByteArray PrometheusServer::renderMetrics() const {
     }
     return body;
 }
+
+#include "prometheus_dashboard.inl"

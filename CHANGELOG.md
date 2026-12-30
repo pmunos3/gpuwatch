@@ -13,6 +13,31 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.22.0 — 2026-12-30
+
+New read-only web dashboard, served by the same off-by-default
+Prometheus exporter so there's one port to open and one token to set:
+
+- **`GET /`** — self-contained HTML/JS page, no CDN, no framework.
+  Draws one card per GPU with bars for GPU util, memory, temperature,
+  fan, power, plus the running process list. Polls `/data` every
+  1 s. Respects `prefers-color-scheme`. Honestly labelled as read-only;
+  thresholds, colours, pause, history, and the tray all stay in the
+  Qt window, which remains authoritative.
+- **`GET /data`** (`/data.json` too) — JSON mirror of the backend's
+  current rows, for the dashboard JS to poll. Public so a third-party
+  front-end or script can lift the same data without parsing text
+  exposition.
+- `/metrics` is unchanged. `/healthz` is now its own path (the index
+  page took `/`).
+- Bearer-token auth (`--prometheus-token`) covers `/` and `/data` the
+  same way it covers `/metrics`. If you run the exporter on `any`,
+  set a token.
+
+The dashboard is bound by `--prometheus-port` / `--prometheus-listen`
+— no new flag, no new port. Default bind is still loopback; opt into
+tailnet exposure explicitly. The Qt app and its tray are untouched.
+
 ## 0.21.3 — 2026-12-27
 
 Two polling-related UI glitches that showed up immediately after v0.21.2
