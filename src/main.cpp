@@ -156,7 +156,7 @@ int main(int argc, char *argv[]) {
     // return is bulletproof across every platform.
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
-            std::printf("gpuwatch 0.22.5\n");
+            std::printf("gpuwatch 0.22.6\n");
             std::fflush(stdout);
             return 0;
         }
@@ -165,7 +165,7 @@ int main(int argc, char *argv[]) {
     // don't need a display. QCoreApplication handles the parser and headless
     // modes; only interactive mode upgrades to QApplication.
     QCoreApplication::setApplicationName("gpuwatch");
-    QCoreApplication::setApplicationVersion("0.22.5");
+    QCoreApplication::setApplicationVersion("0.22.6");
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QObject::tr("Live per-GPU nvidia-smi window, with alerts and remote hosts."));
@@ -227,7 +227,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpuwatch");
-    app.setApplicationVersion("0.22.5");
+    app.setApplicationVersion("0.22.6");
     // Keep running after the last window closes — the tray icon is a
     // live surface in its own right, and the user closing the main
     // window via its X button should hide it, not quit the app. Qt's

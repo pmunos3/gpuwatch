@@ -13,6 +13,24 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.22.6 — 2026-12-31
+
+AMD GPU usage bar missed the bursts visible in btop and
+inference-atlas. The sysfs emitter sampled `gpu_busy_percent`
+exactly once per cycle, but each cycle was dominated by the
+~10 s `/proc/*/fd/*` walk in `emit_pids`, so AMD utilization
+was effectively sampled once every ~11 s — sub-second workloads
+from llama.cpp compute shaders and desktop compositing slipped
+right between samples.
+
+- Decouple pid-list emission from metric emission in
+  `share/gpuwatch-amdgpu-sysfs.sh`. Metrics now emit every
+  ~1 s; the process list emits every 10 ticks.
+- Peak-sample `gpu_busy_percent` with eight 100 ms-spaced reads
+  per metric frame, keeping the highest value. Catches bursts
+  at the same cadence btop does without rewriting the sampler
+  as a daemon.
+
 ## 0.22.5 — 2026-12-30
 
 Two real bug fixes that together explain the recurring

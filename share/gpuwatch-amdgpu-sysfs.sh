@@ -126,7 +126,21 @@ emit_metrics() {
         vramTotal=0; vramUsed=0; gpuBusy=""
         [ -r "$cardpath/mem_info_vram_total" ] && vramTotal=$(cat "$cardpath/mem_info_vram_total")
         [ -r "$cardpath/mem_info_vram_used"  ] && vramUsed=$(cat "$cardpath/mem_info_vram_used")
-        [ -r "$cardpath/gpu_busy_percent"    ] && gpuBusy=$(cat "$cardpath/gpu_busy_percent")
+        # Peak-sample gpu_busy_percent over ~800ms. amdgpu workloads from
+        # llama.cpp/ROCm compute shaders and desktop compositing are bursty
+        # at sub-second scale; a single snapshot per emit cycle misses them
+        # (btop/inference-atlas catch bursts because they poll every ~1 Hz).
+        if [ -r "$cardpath/gpu_busy_percent" ]; then
+            gpuBusy=0
+            for _ in 1 2 3 4 5 6 7 8; do
+                v=$(cat "$cardpath/gpu_busy_percent" 2>/dev/null)
+                case "$v" in
+                    ''|*[!0-9]*) ;;
+                    *) [ "$v" -gt "$gpuBusy" ] 2>/dev/null && gpuBusy="$v" ;;
+                esac
+                sleep 0.1
+            done
+        fi
 
         # amdgpu `unique_id` is datacenter-only (MI100+, Instinct). Consumer
         # cards (Polaris, Navi, RDNA, RX series) don't have it. Fall back
@@ -299,8 +313,17 @@ emit_pids() {
     printf ']}}\n'
 }
 
+# emit_pids walks /proc/*/fd/* and costs ~10s on busy hosts; running it
+# every iteration pins the metric cadence to ~11s and hides AMD bursts.
+# Decouple: metrics every tick (~1s cycle plus peak-sample overhead),
+# pid list every PIDS_EVERY ticks.
+PIDS_EVERY=10
+iter=0
 while :; do
     emit_metrics
-    emit_pids
+    if [ $((iter % PIDS_EVERY)) -eq 0 ]; then
+        emit_pids
+    fi
+    iter=$((iter + 1))
     sleep 1
 done
