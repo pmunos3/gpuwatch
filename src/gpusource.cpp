@@ -8,7 +8,9 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QStandardPaths>
+#ifndef Q_OS_WIN
 #include <unistd.h>
+#endif
 
 #include "backend.h"  // parseCsv, parseComputeApps
 
@@ -258,7 +260,9 @@ void GpuSource::startProcess() {
     // "connection refused" until systemd restarted the service. setsid
     // breaks the chain: the shell becomes its own session/pgid leader
     // and `kill 0` only reaches its own subtree.
+#ifndef Q_OS_WIN
     m_process.setChildProcessModifier([] { ::setsid(); });
+#endif
     m_process.start(m_program, m_args);
 }
 
