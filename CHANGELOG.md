@@ -13,6 +13,25 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.22.3 — 2026-12-30
+
+Dashboard memory bar fix. The Mem bar was bound to `utilMemPct` —
+nvidia-smi's "% time memory bus was active" — so it bounced with
+traffic instead of showing how much VRAM was actually allocated. On
+an idle card holding a 7.5 GiB model it read zero, pulsing only
+when the model was being prompted; that looked like a data-transfer
+meter, not a fill level.
+
+- **Mem bar now shows VRAM allocation.** `memoryUsed / memoryTotal`
+  (both parsed from the existing "<N> MiB" strings) drives the bar
+  width. The bar text already showed "7771 MiB / 12288 MiB", so the
+  bar now matches it. Memory-bus utilization is still available in
+  `/data.utilMemPct` and `/metrics` if you want to graph it
+  separately.
+- Falls back to `utilMemPct` when `memoryTotal` is missing (very old
+  nvidia-smi, or a vendor path that doesn't fill it in), so nothing
+  regresses on cards that never reported total VRAM.
+
 ## 0.22.2 — 2026-12-30
 
 Dashboard stability fix. The v0.22.0/0.22.1 Prometheus server handled

@@ -221,7 +221,18 @@ function render(gpus) {
     if (!h) { h = buildCard(g); cards.set(k, h); main.appendChild(h.node); }
 
     const util = pick(g.utilGpuPct, g.utilGpu);
-    const mem  = pick(g.utilMemPct, g.utilMemory);
+    // VRAM fill level, not memory-controller utilization. utilMemPct is
+    // "% time memory bus was active" and bounces with traffic — it
+    // looked like a data-transfer meter, not "how full is VRAM". Parse
+    // the "<N> MiB" strings from memoryUsed/memoryTotal and show the
+    // allocation ratio; fall back to utilMemPct only if those are
+    // absent (very old nvidia-smi or a vendor path that doesn't fill
+    // them in).
+    const memUsedMiB  = num(g.memoryUsed);
+    const memTotalMiB = num(g.memoryTotal);
+    const mem = (memTotalMiB > 0 && isFinite(memUsedMiB))
+      ? (memUsedMiB * 100 / memTotalMiB)
+      : pick(g.utilMemPct, g.utilMemory);
     const temp = pick(g.tempC, g.temperature);
     const fan  = pick(g.fanPct, g.fan);
     const pw   = pick(g.powerW, g.power);
