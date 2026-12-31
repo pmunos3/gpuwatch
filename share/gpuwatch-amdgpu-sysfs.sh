@@ -198,18 +198,35 @@ emit_pids() {
     first=1
     rmap_names=""
     rmap_idx=""
+    rmap_uuid=""
     for rpath in /sys/class/drm/renderD*/device; do
         [ -e "$rpath" ] || continue
         rvendor=$(cat "$rpath/vendor" 2>/dev/null)
         [ "$rvendor" = "0x1002" ] || continue
         rname=$(basename "$(dirname "$rpath")")
         rdev=$(readlink -f "$rpath")
+        # Reconstruct the same uniqueId the metrics frame uses so the
+        # Qt side can key processes to their card by UUID. Prefer the
+        # datacenter unique_id when present; otherwise fall back to
+        # the PCI slug "GPU-pci-<domain:bus:dev.fn>" — this exact
+        # format is what parseAmdSysfs sets for consumer cards, and
+        # GpuSource::emitWithProcs matches rows to procs on it.
+        uniq=""
+        [ -r "$rpath/unique_id" ] && uniq=$(cat "$rpath/unique_id" 2>/dev/null)
+        if [ -z "$uniq" ]; then
+            pci_slug=$(basename "$(readlink -f "$rpath")")
+            [ -n "$pci_slug" ] && uniq="GPU-pci-$pci_slug"
+        fi
+        # Shell field lists must stay space-separated; placeholder "-"
+        # when uniq is somehow empty keeps columns aligned.
+        [ -n "$uniq" ] || uniq="-"
         for cpath in /sys/class/drm/card*/device; do
             [ "$(readlink -f "$cpath" 2>/dev/null)" = "$rdev" ] || continue
             cidx=$(basename "$(dirname "$cpath")")
             cidx=${cidx#card}
             rmap_names="$rmap_names $rname"
             rmap_idx="$rmap_idx $cidx"
+            rmap_uuid="$rmap_uuid $uniq"
             break
         done
     done
@@ -229,11 +246,13 @@ emit_pids() {
         esac
         rname=$(basename "$tgt")
         cidx=""
+        uniq=""
         i=0
         for n in $rmap_names; do
             i=$((i + 1))
             if [ "$n" = "$rname" ]; then
                 cidx=$(echo "$rmap_idx" | awk -v k="$i" '{print $k}')
+                uniq=$(echo "$rmap_uuid" | awk -v k="$i" '{print $k}')
                 break
             fi
         done
@@ -250,11 +269,11 @@ emit_pids() {
         vram_line=$(awk -F':[ \t]+' '$1=="drm-total-vram"{print $2; exit}' "$fi_path" 2>/dev/null)
         vram_kib=""
         [ -n "$vram_line" ] && vram_kib=$(fdinfo_kib "$vram_line")
-        acc="${acc}${pid} ${cidx} ${rname} ${vram_kib:-0}"$'\n'
+        acc="${acc}${pid} ${cidx} ${rname} ${vram_kib:-0} ${uniq:--}"$'\n'
     done 2>/dev/null
 
     # Sum per (pid, renderNode) across unique client-ids.
-    while IFS=' ' read -r pid cidx rname vk; do
+    while IFS=' ' read -r pid cidx rname vk uniq; do
         [ -n "$pid" ] || continue
         key=" ${pid}:${rname} "
         case "$seen_pair" in *"$key"*) continue;; esac
@@ -265,8 +284,17 @@ emit_pids() {
         [ -r "/proc/$pid/comm" ] && pname=$(cat "/proc/$pid/comm" 2>/dev/null)
         [ "$first" = "1" ] || printf ','
         first=0
-        printf '{"pid":%s,"name":"%s","cardIndex":%s,"renderNode":"%s","vramKiB":%s}' \
-            "$pid" "$(json_str "$pname")" "$cidx" "$rname" "${total_kib:-0}"
+        # Emit the card's uniqueId per pid so the Qt side (which keys
+        # processes-by-UUID in GpuSource::emitWithProcs) can attach
+        # them to the right AMD row. Omit "-" placeholders.
+        if [ -n "$uniq" ] && [ "$uniq" != "-" ]; then
+            printf '{"pid":%s,"name":"%s","cardIndex":%s,"renderNode":"%s","uuid":"%s","vramKiB":%s}' \
+                "$pid" "$(json_str "$pname")" "$cidx" "$rname" \
+                "$(json_str "$uniq")" "${total_kib:-0}"
+        else
+            printf '{"pid":%s,"name":"%s","cardIndex":%s,"renderNode":"%s","vramKiB":%s}' \
+                "$pid" "$(json_str "$pname")" "$cidx" "$rname" "${total_kib:-0}"
+        fi
     done <<< "$acc"
     printf ']}}\n'
 }

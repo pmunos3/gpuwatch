@@ -412,7 +412,11 @@ QVariantList Backend::parseAmdSysfsPids(const QByteArray &frameJson) {
             row["memoryUsed"] = QStringLiteral("[N/A]");
         }
         row["cardIndex"] = p.value("cardIndex").toInt();
-        row["uuid"] = QString();
+        // v0.22.5: sysfs emitter now echoes the card's uniqueId per pid so
+        // GpuSource::emitWithProcs can key procs to the right row. Pre-0.22.5
+        // emitters omit the field — the row stays empty and procs still
+        // fall through the (less specific) cardIndex path on the Qt side.
+        row["uuid"] = p.value("uuid").toString();
         rows.append(row);
     }
     return rows;

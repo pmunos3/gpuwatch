@@ -13,6 +13,38 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.22.5 — 2026-12-30
+
+Two real bug fixes that together explain the recurring
+`ERR_CONNECTION_REFUSED` and the perpetually empty AMD process list.
+
+- **Fix the self-kill that caused ~13 s restart cycles.** The
+  NVIDIA bash wrapper uses `trap '... kill 0' EXIT` to reap its
+  own `nvidia-smi` children when it dies. By default Qt's
+  `QProcess` leaves the spawned shell in the parent's process
+  group, so `kill 0` was sending `SIGTERM` **to gpuwatch itself**
+  whenever the bash exited (for any reason — a transient
+  `nvidia-smi` failure, pipe close, anything). Supervision would
+  restart the service in two seconds, but the dashboard was
+  effectively down during the restart window. `GpuSource::startProcess`
+  now installs a child-process modifier that calls `setsid()` before
+  exec, so the shell becomes its own session/pgid leader and
+  `kill 0` only reaches its own subtree. Verified with `strace`:
+  `SIGTERM si_pid=<self>` is gone; service lifetime is now
+  unbounded on this box.
+- **Fix the AMD dashboard process list that was always empty.**
+  The AMD sysfs worker emits one metrics line instantly, then a
+  multi-second `emit_pids` pass that writes the entire pids frame
+  as a single terminating newline. On hosts with many open DRM
+  FDs that pass exceeds the 10 s default stream watchdog, so the
+  worker was being killed before it could publish even one pids
+  frame. The watchdog now runs at 30 s for the AMD source only
+  (NVIDIA stays on the fast default), giving the pid pass plenty
+  of slack even on a busy desktop with tens of GPU clients. The
+  sysfs emitter also now echoes the card's `uniqueId` per pid and
+  `parseAmdSysfsPids` carries it through, so procs key cleanly to
+  their card by UUID in the dashboard.
+
 ## 0.22.4 — 2026-12-30
 
 Durable supervision for the tray-only service. v0.22.2 fixed the

@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QStandardPaths>
+#include <unistd.h>
 
 #include "backend.h"  // parseCsv, parseComputeApps
 
@@ -134,6 +135,16 @@ GpuSource::GpuSource(QObject *parent) : QObject(parent) {
 void GpuSource::configureLocal(Vendor vendor, const QStringList &queryArgs) {
     m_isLocal = true;
     m_vendor = vendor;
+    // v0.22.5 — AMD sysfs emits one line of metrics instantly then a
+    // multi-second emit_pids pass that writes the whole pids frame as a
+    // single terminating newline. On hosts with many open DRM fds that
+    // pass can exceed the 10 s default watchdog, so the AMD worker was
+    // being killed before it could publish a single pids frame — leaving
+    // the dashboard's AMD cards perpetually with an empty process list.
+    // 30 s is plenty of slack even on a busy desktop with tens of GPU
+    // clients, and NVIDIA still runs on the fast default.
+    if (vendor == VendorAmd)
+        m_watchdog.setInterval(30000);
     m_sshAlias.clear();
     m_prefixRawWithG = false;
 #ifdef Q_OS_WIN
@@ -239,6 +250,15 @@ void GpuSource::startProcess() {
     m_procRowBuffer.clear();
     setStatus(Polling);
     m_watchdog.start();
+    // v0.22.5 — put the child in its own process group before exec. The
+    // NVIDIA bash wrapper uses `trap '... kill 0' EXIT` to reap its
+    // nvidia-smi subprocesses, but by default QProcess leaves the child
+    // in the parent's pgid, so `kill 0` was sending SIGTERM to gpuwatch
+    // itself when bash exited (for any reason). The dashboard was then
+    // "connection refused" until systemd restarted the service. setsid
+    // breaks the chain: the shell becomes its own session/pgid leader
+    // and `kill 0` only reaches its own subtree.
+    m_process.setChildProcessModifier([] { ::setsid(); });
     m_process.start(m_program, m_args);
 }
 
