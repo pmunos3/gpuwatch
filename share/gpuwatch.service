@@ -5,6 +5,13 @@
 Description=GPU Watch (tray-only)
 PartOf=graphical-session.target
 After=graphical-session.target
+# Disable the start-rate limiter. If the service dies in a tight loop
+# (e.g. the dashboard HTTP server trips on an unusual client), systemd
+# would otherwise latch the unit into failed state after five retries
+# in ten seconds and leave the dashboard offline until manual
+# intervention. We'd rather keep crash-looping than go dark.
+StartLimitIntervalSec=0
+StartLimitBurst=0
 
 [Service]
 Type=simple
@@ -18,8 +25,25 @@ ExecStartPre=/bin/sh -c '/usr/bin/pgrep -xf "%h/.local/bin/gpuwatch --quiet" | /
 # Relies on PATH, so it works whether gpuwatch is in /usr/bin (distro
 # package), /usr/local/bin (make install), or ~/.local/bin (user install).
 ExecStart=gpuwatch --quiet
-Restart=on-failure
-RestartSec=5
+# Restart=always covers every exit mode including signal=TERM from
+# systemd-oomd or any ambient killer — on-failure alone did not, so a
+# "clean" exit in response to an outside TERM left the dashboard down
+# until the next reboot. RestartSec=2 keeps the gap short enough that
+# a browser tab reloading on 'connection refused' almost always finds
+# the service back up.
+Restart=always
+RestartSec=2
+# Resource ceilings. A runaway HTTP server (from a pathological client
+# or a Qt-level signal loop) can't take the box down: CPUQuota caps us
+# at half a core and MemoryMax caps us far above the 65 MiB idle RSS.
+# ManagedOOMPreference=omit tells systemd-oomd to skip this cgroup
+# under user-slice swap pressure; OOMScoreAdjust nudges the kernel OOM
+# killer away for the same reason. Combined, the dashboard keeps
+# answering requests even in degraded modes — we don't go dark.
+CPUQuota=50%
+MemoryMax=256M
+ManagedOOMPreference=omit
+OOMScoreAdjust=-200
 
 [Install]
 WantedBy=default.target

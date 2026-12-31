@@ -13,6 +13,36 @@ tagged release.
 Every commit that users would notice earns a tag, incremented by the rule
 above, and pushed with the commit.
 
+## 0.22.4 — 2026-12-30
+
+Durable supervision for the tray-only service. v0.22.2 fixed the
+HTTP server's known livelock, but a second, rarer failure mode
+remained: on a hot workstation (systemd-oomd with user-slice swap
+pressure, a sibling service crash-looping, or a pathological
+client sequence) the process was still being reaped with
+`signal=TERM` from outside. `Restart=on-failure` treated that as a
+clean exit and the dashboard stayed dark until manual intervention
+or the next reboot. The browser showed `ERR_CONNECTION_REFUSED`.
+
+- **`Restart=always`** with **`RestartSec=2`** and no start-rate
+  limiter (`StartLimitIntervalSec=0`): any exit mode, including
+  external TERM, brings the service back in two seconds. A browser
+  tab retrying on connection-refused almost always finds it back
+  up on the next poll.
+- **`CPUQuota=50%`** and **`MemoryMax=256M`** cap a runaway
+  process so it can't take the box down. Idle sits at ~65 MiB
+  RSS; the ceiling is ~4× that. Even if the HTTP server spins
+  under an unknown client pattern, cgroup throttling keeps the
+  Qt poll loop alive and the dashboard answering requests.
+- **`ManagedOOMPreference=omit`** keeps systemd-oomd from picking
+  gpuwatch when the user slice is under swap pressure, and
+  **`OOMScoreAdjust=-200`** steers the kernel OOM killer away for
+  the same reason. We'd rather degrade than disappear.
+- The baked-in `share/gpuwatch.service` carries these settings, so
+  `cmake --install` on any node — including fresh fleet rollouts —
+  gets the durable configuration automatically. No separate
+  drop-in file to remember.
+
 ## 0.22.3 — 2026-12-30
 
 Dashboard memory bar fix. The Mem bar was bound to `utilMemPct` —
